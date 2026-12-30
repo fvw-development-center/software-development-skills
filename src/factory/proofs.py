@@ -99,7 +99,7 @@ class Proofs:
         if applied.code:
             return None, 'git apply refused the diff: ' + applied.err[-1500:]
         for command in ('types', 'fast_tests', 'tests'):
-            run = self.place.run(self.commands[command], place, minutes=20, name=f'{label}-{command}')
+            run = self.place.run(self.commands[command], place, minutes=20, name=f'{label}-{command}', heavy=command != 'types')
             if run.code in (124, 137):
                 return None, f'{command} had no end with this change. ' + run.text[-1200:]
             if run.code:

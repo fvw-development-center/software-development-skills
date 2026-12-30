@@ -69,13 +69,16 @@ class Landing:
         if torn:
             t.authors.write(name, 'builder', t.prompts.fill('join.md', TORN=left(torn)))
         joined = t.authors.settled(name, 'builder', t.thorough)
-        return joined if t.checks.own_change(joined) == own else self._read(name, joined, head, t.moved('change'))
+        if not torn and t.checks.own_change(joined) == own:
+            return joined
+        return self._read(name, joined, head, t.moved('change'))
 
     def _read(self, name, head, before, said):
         """The last readers look at what is new, and what they have corrected is checked again."""
         t = self.ticket
         read = t.review.rounds(f'{name}-review', 'code', t.last_readers(), {}, 'builder', t.quick, head, since=before,
                                families=t.know_all(), also=t.lists(last=True), said=said)
+        self.record.state['report'] = f'{name}-report'  # The one from before is about another version.
         return read if read == head else t.finish(read, f'{name}-final')
 
     # The merge.

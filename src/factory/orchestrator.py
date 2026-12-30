@@ -129,7 +129,7 @@ class Orchestrator:
                 return '"report" must be a text.'
             unknown = [i for i in answer.get('look_at') or [] if i not in ids]
             return f'"look_at" may only hold ids from the list, not {unknown}.' if unknown else None
-        told = self.consult('report', f'{self.prompts.fill("report.md")}\n\nPut off:\n{dump(later)}\n\nWorks differently '
+        told = self.consult(self.record.state.get('report', 'report'), f'{self.prompts.fill("report.md")}\n\nPut off:\n{dump(later)}\n\nWorks differently '
                             f'than before:\n{dump(self.record.changes())}\n\nScenarios that the last reader does not see '
                             f'met:\n{dump(self.record.unmet())}\n\nWhat you decided for the owner:\n'
                             f'{dump(self.record.state.get("decided", []))}', {'report': '...', 'look_at': ['ids']}, wrong)

@@ -132,6 +132,7 @@ class LandingTest(Play):
         self.assertIn('after-2-review-1-c', self.calls)  # It is read again, because it is another change now.
         self.assertEqual(self.merges()[0][-1], ticket.checks.head())
         self.assertEqual(len(self.opened), 2)
+        self.assertEqual(self.calls[-1], 'after-2-report')
 
     def test_a_correction_that_was_cut_off_goes_on_before_the_main_branch_is_looked_at(self):
         self.checks = red()

@@ -128,6 +128,10 @@ class Record:
             return 'stopped', None
         return ('finished' if self.state.get('ended') else 'stands still'), None
 
+    def begun(self):
+        """Whether an agent has done something. Until then the ticket can still start from a newer commit."""
+        return bool(self.state['done'].keys() - {'ready'})
+
     def end(self):
         if self.since:
             self.save()

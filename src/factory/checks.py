@@ -36,7 +36,11 @@ class Checks:
 
     def code(self, head):
         """The files outside the documents that the ticket changes."""
-        return [path for path in self.changed(head) if not path.startswith((self.c.docs, self.c.tickets))]
+        return [path for path in self.changed(head) if self.own(path)]
+
+    def own(self, path):
+        """Whether two tickets that change this file get in each other's way."""
+        return not path.startswith((self.c.docs, self.c.tickets)) and path not in self.c.shared
 
     def scenarios(self):
         note = self.show(self.job.start, self.job.file) or ''
@@ -94,11 +98,11 @@ class Checks:
         line = re.search(r'^Files:(.*(?:\n(?!\s*$|\s*\||Files:).+)*)', self.section(head), re.M)
         files = {path.removeprefix('./') for path in re.findall(r'`([^`]+)`', line[1] if line else '')}
         whole = {self.c.overview} if self.show(self.job.start, self.c.overview) is None else set()
-        return sorted({path for path in files if not path.startswith((self.c.docs, self.c.tickets))} | whole)
+        return sorted({*filter(self.own, files)} | whole)
 
     def own_change(self, head):
         """The ticket's change without its documents, in a form that is the same on another starting commit."""
-        without = ' '.join(shlex.quote(f':(exclude){path}') for path in (self.c.docs, self.c.tickets))
+        without = ' '.join(shlex.quote(f':(exclude){path}') for path in (self.c.docs, self.c.tickets, *self.c.shared))
         return self.git(f'diff {self.job.start} {head} -- . {without} | git patch-id --verbatim').split(' ')[0]
 
     def rows(self, head):
@@ -112,16 +116,31 @@ class Checks:
                 found.setdefault(max(held, key=len), line)
         return {name: found.get(name) for name in names}
 
+    def lost(self, head):
+        """What other tickets wrote into the common pages has to stay there."""
+        def heads(commit):
+            return set(re.findall(r'^##\s+(\S.*?)\s*$', self.show(commit, self.c.proof_table) or '', re.M))
+
+        def links(commit):
+            return set(re.findall(r'\[\[[^\]|#]+', self.show(commit, self.c.index) or ''))
+        start, there = self.job.start, self.git(f'-c core.quotePath=false ls-tree -r --name-only {head}').splitlines()
+        pages = {PurePosixPath(path).stem for path in there}
+        sections = sorted(heads(start) - heads(head))
+        gone = sorted(link for link in links(start) - links(head) if PurePosixPath(link[2:]).name.removesuffix('.md') in pages)
+        return [f'{path} has lost what others wrote there: {what}. Put it back.'
+                for path, what in ((self.c.proof_table, sections), (self.c.index, gone)) if what]
+
     def documents(self, head):
         """Faults in the documents that this ticket added."""
-        faults, index = [], self.show(head, self.c.index) or ''
+        faults, index = self.lost(head), self.show(head, self.c.index) or ''
         for path in self.changed(head, kinds='A'):
             if not (path.startswith(self.c.docs) and path.endswith('.md')):
                 continue
             if path != self.c.index and PurePosixPath(path).stem not in index:
                 faults.append(f'{path} is not linked from {self.c.index}.')
             if '/adr/' in path:
-                number, folder = re.match(r'\w+-\d+', PurePosixPath(path).name), PurePosixPath(path).parent
+                # Such as ADR-007 or 0007, and not the year of a date.
+                number, folder = re.match(r'[A-Za-z]+-\d+|\d{3,4}(?!-\d\d-)', PurePosixPath(path).name), PurePosixPath(path).parent
                 same = number and [one for one in self.git(f'-c core.quotePath=false ls-tree --name-only {head} {shlex.quote(f"{folder}/")}').splitlines()
                                    if one != path and re.match(rf'{number[0]}\b', PurePosixPath(one).name)]
                 if same:

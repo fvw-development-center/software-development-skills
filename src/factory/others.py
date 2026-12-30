@@ -40,6 +40,7 @@ def unmerged(home, job, together):
 class Others:
     def __init__(self, home, job, record, shown=lambda stands: None):
         self.home, self.job, self.record, self.shown = home, job, record, shown
+        self.silent = []  # Those that nobody can merge until the owner allows their pull request.
 
     def _claims(self):
         for folder, about in self.home.runs():
@@ -59,6 +60,8 @@ class Others:
                      and fate(folder, self.job.project) == 'open'}
             mine['builds'] = not first
             self.record.save()
+            self.silent = [ticket for ticket, folder, _ in self._claims() if ticket in first
+                           and Record(folder).state.get('ended') and not Record(folder).state.get('link')]
         return first
 
     def wait(self, files, pause=60):
@@ -72,7 +75,8 @@ class Others:
                 if not first:
                     raise
             if (first, why) != told and first:
-                self.record.log('waits until these are merged', tickets=first, trouble=why)
+                self.record.log('waits until these are merged', tickets=first, trouble=why,
+                                finished_but_without_a_pull_request=self.silent)
             told = first, why
             self.record.state['waits'] = sorted(first)
             self.record.save()

@@ -1,5 +1,6 @@
 """Many tickets of one project at the same time (ADR-058)."""
 import json
+import shutil
 import time
 from types import SimpleNamespace
 from unittest import mock
@@ -7,16 +8,19 @@ import unittest
 
 from factory import line, others, runs
 from factory.__main__ import main
+from factory.harness import HARNESSES
 from factory.line import Line
 from factory.others import Others, fate
-from factory.record import MERGED, Record, Trouble
+from factory.record import MERGED, Record, Trouble, Waiting
 from factory.settings import Home
-from support.ticket_play import ADR, GOOD, NOTE, Play, sh
+from support.ticket_play import ADR, GOOD, MINUS, NOTE, TABLE, Play, sh
 
 THIRD = {'src/third.py': 'def third(n): return n // 3\n',
          'test/unit/test_third.py': 'import unittest\nfrom src.third import third\nclass T(unittest.TestCase):\n'
                                     '    def test_third(self): self.assertEqual(third(10), 3)\n'}
-OTHER = '# Proof\n\n## TOY-T-002\n\n| Scenario | Test |\n|---|---|\n| Third | `test/unit/test_third.py` |\n\nFiles: `src/third.py`\n'
+SECTION = '\n## TOY-T-002\n\n| Scenario | Test |\n|---|---|\n| Third | `test/unit/test_third.py` |\n\nFiles: `src/third.py`\n'
+OTHER = '# Proof\n' + SECTION
+PROVEN = TABLE % '`test/unit/test_half.py` test_half'
 
 
 def clock(module, sleep):
@@ -70,8 +74,10 @@ class ManyTest(Play):
     def test_a_ticket_waits_for_the_one_that_changes_the_same_file_and_checks_its_design_again(self):
         self.other(link='two')
         self.github['two'] = 'OPEN'
+        self.do('build-repair-1.1', {'docs/architecture/proof.md': PROVEN + SECTION})  # The builder wrote only its own part.
         with self.when_it_waits(lambda: None, lambda: self.merged({**THIRD, 'docs/architecture/proof.md': OTHER})):
             ticket = self.play()
+        self.assertIn("proof.md has lost what others wrote there: ['TOY-T-002']", self.told['build-repair-1.1'])
         self.assertEqual(self.stood, ['waits for TOY-T-002'] * 2)
         after = self.calls[self.calls.index('design-review-1-a'):]
         self.assertEqual([step for step in after if not step.startswith('design-review')][:4],
@@ -81,6 +87,7 @@ class ManyTest(Play):
         self.assertEqual(ticket.job.start, sh('git rev-parse main', self.project))
         proof = ticket.checks.show(ticket.checks.git("rev-parse ':/^Take in main'").strip(), 'docs/architecture/proof.md')
         self.assertIn('## TOY-T-002', proof)  # Git kept the lines of both.
+        self.assertIn('## TOY-T-002', self.held(ticket, 'docs/architecture/proof.md'))
         self.assertIn('Halve a number', proof)
         self.assertEqual(ticket.checks.code(ticket.checks.head()), ['src/half.py', 'test/unit/test_half.py'])
         told = [one for one in ticket.record.lines() if one['step'] == 'waits until these are merged']
@@ -95,6 +102,73 @@ class ManyTest(Play):
         ticket = self.play()
         self.assertNotIn('clear-1.1', self.calls)
         self.assertEqual(ticket.record.state['claim']['files'], ['src/half.py', 'src/more.py', 'test/unit/test_half.py'])
+
+    def test_the_main_branch_decides_whether_the_design_is_checked_again(self):
+        """Not whether this program saw the wait: it can be stopped, or the other ticket is merged before it looks."""
+        does = self.does['design.1']
+        for how in ('stopped while it waited', 'merged during the design', 'another file'):
+            with self.subTest(how):
+                self.calls.clear()
+                self.does['design.1'] = does
+                folder = self.other(link='two')
+                self.github['two'] = 'OPEN'
+                half = {'src/half.py' if how != 'another file' else 'src/quarter.py': 'def third(n): return n // 3\n',
+                        'test/unit/test_third.py': THIRD['test/unit/test_third.py'].replace(
+                            'src.third', 'src.half' if how != 'another file' else 'src.quarter')}
+                self.build(**{'src/half.py': GOOD + half.get('src/half.py', '')})
+                if how == 'stopped while it waited':
+                    with self.when_it_waits(mock.Mock(side_effect=KeyboardInterrupt)), self.assertRaises(KeyboardInterrupt):
+                        self.play()
+                    self.merged(half)
+                else:
+                    agent = self.agent
+
+                    def late(message, place, agent=agent, half=half):
+                        if message.step == 'design.1':
+                            self.merged(half)
+                        return agent(message, place)
+                    patch = mock.patch.dict(HARNESSES, claude=late)
+                    patch.start()
+                    self.addCleanup(patch.stop)
+                self.play()
+                self.assertEqual('clear-1.1' in self.calls, how != 'another file')
+                self.assertLess(self.calls.index('clear-1-review-1-a' if how != 'another file' else 'design-review-1-a'),
+                                self.calls.index('build.1'))
+                for one in (folder, self.root / 'runs/toy/toy-t-001'):
+                    shutil.rmtree(one)
+                sh('git rm -q src/half.py src/quarter.py test/unit/test_third.py --ignore-unmatch && git commit -qm gone', self.project)
+
+    def test_what_a_correction_changes_is_claimed_too(self):
+        self.finds('code-review-1-a', self.finding(proof=self.a_test()))
+        self.decides('code-review-1-checker', ('code-review-1-a-F1', 'fix_now', 'likely'))
+        self.do('code-review-1-fix.1', {'src/half.py': 'def half(n):\n    return max(n, 0) // 2\n', 'test/unit/test_half.py': MINUS,
+                                        'src/more.py': 'MORE = 1\n'})
+        self.assertIn('src/more.py', self.play().record.state['claim']['files'])
+
+    def test_a_file_to_which_every_ticket_adds_makes_none_wait_and_is_joined(self):
+        self.merged({'CHANGELOG.md': '# Changes\n'})
+        self.other(files=['CHANGELOG.md'], link='two')
+        self.design(**{'docs/architecture/proof.md': (TABLE % '').replace('Files:', 'Files: `CHANGELOG.md`,')})
+        self.build(**{'CHANGELOG.md': '# Changes\n- half\n'})
+        self.play()
+        self.merged({'CHANGELOG.md': '# Changes\n- third\n'})
+        done = len(self.calls)
+        ticket = self.play()
+        self.assertEqual(self.calls[done:], [])
+        self.assertEqual(sorted(self.held(ticket, 'CHANGELOG.md').split('\n')[1:3]), ['- half', '- third'])
+
+    def test_the_owner_is_asked_if_the_text_of_the_ticket_is_another_one_now(self):
+        self.play()
+        note = self.project / 'tickets/TOY-T-001-halve.md'
+        note.write_text(note.read_text() + '- [[docs/adr/ADR-009-later]]\n')
+        self.merged({'src/late.py': 'LATE = 1\n'})
+        self.play()  # A link is no other text.
+        note.write_text(note.read_text().replace('Then 4', 'Then 5'))
+        self.commit()
+        with self.assertRaisesRegex(Waiting, 'text of TOY-T-001 has changed'):
+            self.play()
+        self.answer('yes')
+        self.assertEqual(self.play().record.stands()[0], 'finished')
 
     def test_who_waits_for_whom(self):
         self.commit()
@@ -156,7 +230,7 @@ class ManyTest(Play):
         self.do('after-1.1', {'src/half.py': GOOD + third})
         ticket = self.play()
         self.assertEqual(self.calls[done], 'after-1.1')
-        self.assertEqual(set(self.calls[done + 1:]), {'after-1-review-1-c', 'after-1-review-1-o'})
+        self.assertEqual(set(self.calls[done + 1:]), {'after-1-review-1-c', 'after-1-review-1-o', 'after-1-report'})
         self.assertIn('both versions in them, in a merge that is not finished: src/half.py', self.told['after-1.1'])
         self.assertEqual(self.held(ticket, 'src/half.py'), GOOD + third)
 
@@ -200,8 +274,14 @@ class ManyTest(Play):
             folder = self.other('TOY-T-001', link='one')
             self.github['one'] = 'OPEN'
             self.assertEqual(main(['start', 'toy-t-002'], self.project), 1)
-            self.github['one'] = 'MERGED'
+            checked = self.root / 'runs/toy/toy-t-002'
+            with mock.patch('factory.ticket.Ticket.ready', lambda one: one.job.save(checked / 'job.json') or True):
+                self.assertEqual(main(['ready', 'toy-t-002'], self.project), 0)
+            self.assertEqual(main(['start', 'toy-t-002'], self.project), 1)  # That it was checked changes nothing.
+            self.merged({'src/late.py': 'LATE = 1\n'}, 'one')
             self.assertEqual(main(['start', 'toy-t-002'], self.project), 0)
+            self.assertFalse((checked / 'job.json').exists())  # It starts from the commit that holds the other one.
+            self.assertEqual(Record(checked).state['done'], {})
         self.assertEqual(went, ['TOY-T-001', 'TOY-T-002'])
         self.assertEqual(Record(folder).stands()[0], 'merged')
 

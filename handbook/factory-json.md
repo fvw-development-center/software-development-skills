@@ -68,6 +68,7 @@ Tests that start containers can use the Docker of the factory's container. Sever
 | `merge` | `squash` | how the factory merges, if you allow that for a ticket: `squash`, `merge` or `rebase` |
 | `protected` | `guards/`, `.githooks/`, `.github/` | what a ticket may not change. `factory.json` is always one of them |
 | `min_score` | `80` | per cent of the planted bugs that the fast tests must notice |
+| `shared` | `CHANGELOG.md`, `docs/DEVELOPMENT-LOG.md` | files outside `docs` to which every ticket adds lines. They make no ticket wait for another, and Git keeps the lines of both |
 | `mutated` | all | a pattern of the product files that the tool for planted bugs can read |
 | `not_mutated` | none | product folders without planted bugs, such as generated code |
 | `index` | `README.md` in `docs` | the page that has to link every new document |
