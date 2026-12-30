@@ -1,3 +1,3 @@
-Your design had to wait, because {{WHO}} changed files that it changes too. That is merged now, and the project's main branch was joined into your branch. You see it with `git log -p --first-parent -1`.{{TORN}}
+Your design had to wait, because {{WHO}} changed something that it builds on. That is merged now, and the project's main branch was joined into your branch. You see it with `git log -p --first-parent -1`.{{TOLD}}
 
 Read what changed there and check your design against it: what it says about the code that is there, the names it uses, the decisions it builds on, and the line "Files:" in {{PROOF_TABLE}}. Correct what does not hold any more, documents only, and commit through the hook. If all of it still holds, change nothing. The rules from the beginning stay the same. End with READY, or STOPPED: and the reason.

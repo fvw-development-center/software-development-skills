@@ -35,29 +35,31 @@ class Branch:
 
     def newer(self, files=None):
         """The newest commit of the main branch, or None if the ticket holds it already or is merged itself; with files, also
-        None if none of them has changed there."""
+        None if neither one of them nor the ticket's text has changed there."""
         if fate(self.record.folder, self.job.project) == 'merged':
             return None
         commit = newest(Path(self.job.project))[0]
         if commit == self.job.start:
             return None
         changed = git(self.job.project, '-c', 'core.quotePath=false', 'diff', '--name-only', '--no-renames', self.job.start, commit)
-        return commit if files is None or {*files} & {*changed.splitlines()} else None
+        return commit if files is None or {*files, self.job.file} & {*changed.splitlines()} else None
 
-    def _same_ticket(self, name, commit):
-        """The run is held to the text that it started with, so a new one is for the owner."""
+    def _another_text(self, commit):
+        """Whether the ticket says something else there. If so, only the owner can say that the run goes on with it."""
         self._hand_over(commit)
-        if self.checks.wording(self.job.first).split() != self.checks.wording(commit).split():
-            self.record.ask_owner(
-                'another-text', f'The text of {self.job.ticket} has changed on {self.job.settings.base} since this run began, and what '
-                'it built follows the old one. Should it go on?',
-                {'yes': 'it goes on and is held to the old text. For the new one, say stop and give the run up'})
+        if self.checks.wording(self.job.start).split() == self.checks.wording(commit).split():
+            return False
+        self.record.ask_owner(
+            f'text-{commit[:12]}', f'The text of {self.job.ticket} has changed on {self.job.settings.base}, and what this run made '
+            'so far follows the old one. Should the run go on with the new text?',
+            {'yes': 'it goes on, and what is there already is corrected where the new text asks for something else. To begin '
+                    'anew, say stop and give the run up'})
+        return True
 
     def join(self, name, commit):
-        """Takes in a commit of the main branch, which is then the one that the ticket is compared with. Returns the files
-        that Git could not join and left for an agent."""
-        if f'{name}-joined' not in self.record.state['done']:
-            self._same_ticket(name, commit)
+        """Takes in a commit of the main branch, which is then the one that the ticket is compared with. Returns what an
+        agent has to know and do about it, or nothing if Git did everything."""
+        another = self.record.once(f'{name}-text', lambda: self._another_text(commit))
 
         def merge():
             self._hand_over(commit)
@@ -75,4 +77,7 @@ class Branch:
         torn = self.record.once(f'{name}-joined', merge)
         self.job.start = commit
         self.job.save(self.record.folder / 'job.json')
-        return torn
+        return (f' Git could not join these files and left both versions in them, in a merge that is not finished: {", ".join(torn)}. '
+                'Join them so that what each side wants still holds, and commit that merge.' if torn else '') + (
+                    f' The text of your ticket, {self.job.file}, has changed too, and the new one counts. Read it again, and correct '
+                    'whatever it asks for differently now.' if another else '')

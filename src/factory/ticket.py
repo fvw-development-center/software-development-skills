@@ -166,8 +166,8 @@ class Ticket:
             commit = once(f'{name}-main', lambda: self.branch.newer(None if waited else self.checks.planned(head)))
             if not commit:
                 return head
-            torn = self.branch.join(name, commit)
-            text = self.prompts.fill('design-again.md', WHO=', '.join(waited) or 'another ticket', TORN=left(torn))
+            told = self.branch.join(name, commit)
+            text = self.prompts.fill('design-again.md', WHO=', '.join(waited) or 'another ticket', TOLD=told)
             self.authors.write(name, 'architect', text)
             before, head = head, self.authors.settled(name, 'architect', self.designs)
             readers = self.c.readers['design']
@@ -245,11 +245,11 @@ class Ticket:
                 return head
             once(name, lambda: commit)
             own = once(f'{name}-own', lambda: self.checks.own_change(head))
-            torn = self.branch.join(name, commit)
-            if torn:
-                self.authors.write(name, 'builder', self.prompts.fill('join.md', TORN=left(torn)))
+            told = self.branch.join(name, commit)
+            if told:
+                self.authors.write(name, 'builder', self.prompts.fill('join.md', TOLD=told))
             before, head = head, self.authors.settled(name, 'builder', thorough)
-            if not torn and self.checks.own_change(head) == own:
+            if not told and self.checks.own_change(head) == own:
                 continue
             read = self.review.rounds(f'{name}-review', 'code', self.last_readers(), {}, 'builder', quick, head, since=before,
                                       families=self.know_all(), also=self.lists(last=True), said=MOVED.format(what='change'))
@@ -296,11 +296,6 @@ class Ticket:
                 'allowed': self.record.owner['allowed'], 'missing_in_langfuse': state.get('missing', 0), 'last': lines[-1] if lines else None}
 
 
-def left(torn):
-    return (f' Git could not join these files and left both versions in them, in a merge that is not finished: {", ".join(torn)}. '
-            'Join them so that what each side wants still holds, and commit that merge.' if torn else '')
-
-
 NOTHING = 'Nothing is committed since the design.'
 MOVED = ('Other tickets were merged meanwhile, and their change was taken in. FIX.patch shows it together with what is different in '
-         'the {what} of this ticket since you last read it. Judge only this ticket: whether it still holds with the new code.')
+         'the {what} of this ticket since you last read it. Judge only this ticket, by its text as it is now: whether it still holds with the new code.')

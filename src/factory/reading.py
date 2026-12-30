@@ -16,9 +16,7 @@ class Reading:
     def show(self, head, since=None):
         shutil.rmtree(self.folder, ignore_errors=True)
         self.unpack(head, self.folder)
-        start, held = self.job.start, self.checks.wording(self.job.first)
-        if held.split() != self.checks.wording(start).split():  # The owner wants it held to the text that it began with.
-            (self.folder / self.job.file).write_text(held)
+        start = self.job.start
         if head != start:
             old = [path for path in self.job.settings.product
                    if self.checks.git(f'ls-tree {start} {path.rstrip("/")}').strip()]

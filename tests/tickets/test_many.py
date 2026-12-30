@@ -74,17 +74,17 @@ class ManyTest(Play):
     def test_a_ticket_waits_for_the_one_that_changes_the_same_file_and_checks_its_design_again(self):
         self.other(link='two')
         self.github['two'] = 'OPEN'
-        self.build(**{'docs/architecture/proof.md': PROVEN + '\n## TOY-T-002\n\n| Scenario | Test |\n'})
-        self.do('build-repair-1.1', {'docs/architecture/proof.md': PROVEN + SECTION})  # The builder had kept only the heading.
+        self.build(**{'docs/architecture/proof.md': PROVEN + SECTION.replace('`test/unit/test_third.py`', '')})
+        self.do('build-repair-1.1', {'docs/architecture/proof.md': PROVEN + SECTION})  # The builder had lost its test.
         with self.when_it_waits(lambda: None, lambda: self.merged({**THIRD, 'docs/architecture/proof.md': OTHER})):
             ticket = self.play()
-        self.assertIn("proof.md has lost what others wrote there: ['TOY-T-002: Third']", self.told['build-repair-1.1'])
+        self.assertIn("proof.md has lost what others wrote there: ['TOY-T-002: Third, with its test']", self.told['build-repair-1.1'])
         self.assertEqual(self.stood, ['waits for TOY-T-002'] * 2)
         after = self.calls[self.calls.index('design-review-1-a'):]
         after = [step for step in after if not step.startswith('design-review')]
         self.assertEqual([after[0], *sorted(after[1:3]), after[3]],
                          ['clear-1.1', 'clear-1-review-1-a', 'clear-1-review-1-b', 'build.1'])
-        self.assertIn('TOY-T-002 changed files', self.told['clear-1.1'])
+        self.assertIn('TOY-T-002 changed something', self.told['clear-1.1'])
         self.assertIn('Other tickets were merged', self.told['clear-1-review-1-a'])
         self.assertEqual(ticket.job.start, sh('git rev-parse main', self.project))
         proof = ticket.checks.show(ticket.checks.git("rev-parse ':/^Take in main'").strip(), 'docs/architecture/proof.md')
@@ -170,14 +170,20 @@ class ManyTest(Play):
         with self.assertRaisesRegex(Waiting, 'text of TOY-T-001 has changed'):
             self.play()
         self.answer('yes')
+        done = len(self.calls)
+        self.play()
+        self.assertEqual(self.calls[done], 'main-2.1')  # The builder reads it again, and so do the last readers.
+        self.assertIn('has changed too, and the new one counts', self.told['main-2.1'])
+        self.assertIn('main-2-review-1-c', self.calls[done:])
         note.write_text(note.read_text().replace('Halve a number', 'Round up'))
         self.commit()
-        seen = self.root / 'runs/toy/toy-t-001/tmp/reading/tickets/TOY-T-001-halve.md'
-        ticket = self.play()  # It is held to the scenario that it began with, and so are its readers.
-        ticket.reading.show(ticket.checks.head())
-        self.assertEqual((ticket.record.stands()[0], ticket.checks.scenarios()), ('finished', ['Halve a number']))
-        self.assertIn('Then 4', seen.read_text())
-        self.assertIn('Round up', self.held(ticket, 'tickets/TOY-T-001-halve.md'))
+        with self.assertRaises(Waiting):
+            self.play()
+        self.answer('yes')
+        self.do('main-3.1', {'docs/architecture/proof.md': PROVEN.replace('Halve a number', 'Round up')})
+        self.says['main-3-review-1-c'] = {'scenarios': [{'scenario': 'Round up', 'met': True}], 'findings': []}
+        ticket = self.play()
+        self.assertEqual((ticket.record.stands()[0], ticket.checks.scenarios()), ('finished', ['Round up']))
 
     def test_who_waits_for_whom(self):
         self.commit()
@@ -258,7 +264,7 @@ class ManyTest(Play):
         self.merged({'docs/adr/ADR-001-other.md': ADR, 'docs/README.md': '# Index\n[[adr/ADR-001-other]]\n'})
         sh(self.does['design.1'], ticket.job.repo)
         self.assertIsNone(ticket.checks.design(ticket.checks.head(), False))
-        self.assertEqual(ticket.branch.join('main-1', ticket.branch.newer()), [])
+        self.assertEqual(ticket.branch.join('main-1', ticket.branch.newer()), '')
         self.assertIn('ADR-001-half.md has the number of docs/adr/ADR-001-other.md', ticket.checks.design(ticket.checks.head(), False))
 
     def test_a_design_has_to_name_its_files(self):
