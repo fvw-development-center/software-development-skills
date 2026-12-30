@@ -71,7 +71,7 @@ Builds an image `FROM` this checkout's with the tools the project declares, and 
 | It reads | It accepts | Checked against |
 |---|---|---|
 | `.nvmrc` or `.node-version` (both only if they agree), else `engines.node` | an exact version, with or without `v`; or a major, or major and minor, resolved to the newest release and shown | SHA-256 in the release's `SHASUMS256.txt` on nodejs.org |
-| `packageManager` in `package.json` | `pnpm@X.Y.Z`, with or without a SHA-2 hash | the declared hash, of the kind it names, and the npm registry's SHA-512 |
+| `packageManager` in `package.json` | `pnpm@X.Y.Z`, with or without a SHA-2 hash | the declared hash, of the kind it names, and the npm registry's SHA-512. Since pnpm 12 the program is a package of its own, which only the registry's SHA-512 covers |
 | | `npm@X.Y.Z` if it is the one inside that Node | that Node's checksum |
 | nothing declared, and no lock file but npm's: `package-lock.json` or `npm-shrinkwrap.json` | the npm inside that Node | that Node's checksum |
 
