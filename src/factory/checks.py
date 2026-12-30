@@ -43,8 +43,12 @@ class Checks:
         return not path.startswith((self.c.docs, self.c.tickets)) and path not in self.c.shared
 
     def scenarios(self):
-        note = self.show(self.job.start, self.job.file) or ''
-        return [name.strip() for name in re.findall(r'^\s*Scenario(?: Outline)?:\s*(.+)$', note, re.M)]
+        return [name.strip() for name in re.findall(r'^\s*Scenario(?: Outline)?:\s*(.+)$', self.wording(self.job.first), re.M)]
+
+    def wording(self, commit):
+        """The text of the ticket without its head and without links to the documents, which may come at any time."""
+        note = re.sub(r'\A---\n.*?\n---\n', '', self.show(commit, self.job.file) or '', flags=re.S)
+        return re.sub(r'^\s*- \[\[.+\]\][ \t]*\n', '', note, flags=re.M)
 
     def copy(self, name, head):
         """A clean copy of a commit, ready to run."""
@@ -118,14 +122,20 @@ class Checks:
 
     def lost(self, head):
         """What other tickets wrote into the common pages has to stay there."""
-        def heads(commit):
-            return set(re.findall(r'^##\s+(\S.*?)\s*$', self.show(commit, self.c.proof_table) or '', re.M))
+        def proofs(commit):
+            """Each section, and the first cell of each of its rows."""
+            found, section = set(), ''
+            for line in (self.show(commit, self.c.proof_table) or '').splitlines():
+                section = squeezed(line[2:]) if line.startswith('## ') else section
+                cell = squeezed(line.split('|')[1]).strip('-: ') if line.startswith('|') else ''
+                found.add(f'{section}: {cell}' if cell else section)
+            return {one for one in found if one and not re.match(rf'{re.escape(self.job.ticket)}\b', one)}
 
         def links(commit):
             return set(re.findall(r'\[\[[^\]|#]+', self.show(commit, self.c.index) or ''))
         start, there = self.job.start, self.git(f'-c core.quotePath=false ls-tree -r --name-only {head}').splitlines()
         pages = {PurePosixPath(path).stem for path in there}
-        sections = sorted(heads(start) - heads(head))
+        sections = sorted(proofs(start) - proofs(head))
         gone = sorted(link for link in links(start) - links(head) if PurePosixPath(link[2:]).name.removesuffix('.md') in pages)
         return [f'{path} has lost what others wrote there: {what}. Put it back.'
                 for path, what in ((self.c.proof_table, sections), (self.c.index, gone)) if what]

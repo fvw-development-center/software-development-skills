@@ -121,6 +121,7 @@ class Job:
     project: str                # the project's own clone
     work: str                   # the folder of the ticket's copies, which the writer owns
     settings: Settings
+    first: str = ''             # the commit with the text of the ticket that the run is held to; start moves on
 
     @property
     def repo(self):
@@ -238,4 +239,4 @@ def new_job(home, project, ticket):
     heading = re.search(r'^(?:#\s+|Title:\s*)(\S.*)$', note, re.M)
     title = re.sub(rf'^{re.escape(ticket)}\W*', '', heading[1].strip(), flags=re.I) if heading else ''
     work = home.copies / project.name / ticket.lower()
-    return Job(ticket, title or ticket, notes[0], start, f'factory/{ticket.lower()}', str(project), str(work), settings)
+    return Job(ticket, title or ticket, notes[0], start, f'factory/{ticket.lower()}', str(project), str(work), settings, start)

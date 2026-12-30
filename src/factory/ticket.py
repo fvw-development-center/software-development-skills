@@ -125,11 +125,12 @@ class Ticket:
         """With the full check and the planted bugs: once on the build, once on the finished ticket, once on each main branch that
         it takes in, and never twice on one commit."""
         state = self.record.state
-        if head == state.get('accepted'):
+        # On a newer main branch the same commit is not accepted: that has to be joined, also if an agent left it undone.
+        if [head, self.job.start] == state.get('accepted'):
             return None
         problem = self.checks.build(head, step) if head != state['designed'] else NOTHING
         if not problem:
-            state['accepted'] = head
+            state['accepted'] = [head, self.job.start]
             self.others.hold(self.checks.code(head))
         return problem
 

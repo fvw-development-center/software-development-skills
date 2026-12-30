@@ -3,6 +3,7 @@ from contextlib import contextmanager, suppress
 import fcntl
 import os
 from pathlib import Path
+import threading
 import time
 
 PROCESSORS, MEMORY = 4, 4 * 2 ** 30     # what one of them should have for itself
@@ -29,6 +30,7 @@ def places():
 class Line:
     def __init__(self, folder, record):
         self.folder, self.record = Path(folder), record
+        self.lock, self.holding, self.counted = threading.Lock(), 0, 0
 
     def _free(self):
         """A place that nobody holds. It is free again when its file is closed, also if the program is cut off."""
@@ -47,12 +49,20 @@ class Line:
         held = self._free()
         if held is None:
             self.record.log('waits in line for the full checks')
-            began = time.monotonic()
             while held is None:
+                began, own = time.monotonic(), self.holding
                 time.sleep(pause)
                 held = self._free()
-            self.record.rest(time.monotonic() - began)
+                with self.lock:  # Several proofs of one ticket can wait at once, also for each other.
+                    now = time.monotonic()
+                    if not own:
+                        self.record.rest(max(0, now - max(began, self.counted)))
+                    self.counted = now
+        with self.lock:
+            self.holding += 1
         try:
             yield
         finally:
+            with self.lock:
+                self.holding -= 1
             os.close(held)

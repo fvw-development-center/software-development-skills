@@ -1,6 +1,5 @@
 """The ticket's own copy of the project with its branch, and how that takes in the project's main branch."""
 from pathlib import Path
-import re
 import shlex
 import subprocess
 
@@ -47,14 +46,12 @@ class Branch:
 
     def _same_ticket(self, name, commit):
         """The run is held to the text that it started with, so a new one is for the owner."""
-        def text(at):
-            note = re.sub(r'\A---\n.*?\n---\n', '', git(self.job.project, 'show', f'{at}:{self.job.file}'), flags=re.S)
-            return re.sub(r'^\s*- \[\[.+\]\]\s*$', '', note, flags=re.M).split()  # Links to the documents may come at any time.
-        if text(self.job.start) != text(commit):
+        self._hand_over(commit)
+        if self.checks.wording(self.job.first).split() != self.checks.wording(commit).split():
             self.record.ask_owner(
-                f'{name}-text', f'The text of {self.job.ticket} has changed on {self.job.settings.base} since this run began, and what '
+                'another-text', f'The text of {self.job.ticket} has changed on {self.job.settings.base} since this run began, and what '
                 'it built follows the old one. Should it go on?',
-                {'yes': 'it goes on and delivers what the old text asks for. For the new one, say stop and give the run up'})
+                {'yes': 'it goes on and is held to the old text. For the new one, say stop and give the run up'})
 
     def join(self, name, commit):
         """Takes in a commit of the main branch, which is then the one that the ticket is compared with. Returns the files
