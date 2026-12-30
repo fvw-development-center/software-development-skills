@@ -39,7 +39,7 @@ To have your project in it, [bring it](#bring-a-project-in), also as part of `cr
 
 `factory-sandbox attach sales` opens its Herdr. Each project has a workspace there, such as **shop: orchestrator**, with an agent that you talk to. It writes tickets with you, starts the ones you name, tells you when one is finished or has a question, and knows the records of all of them. The first time, Claude Code shows its own first screens there and then asks whether you trust the project's folder; choose **Yes**, because Enter alone answers no. For a project that you cloned there by hand, open it with `factory up`.
 
-**For something new, tell it what you want.** It asks you one question at a time, writes down what it understood, and makes tickets only after you have confirmed exactly that text ([ADR-060](../decisions/ADR-060-the-intake-is-a-conversation-with-the-orchestrator-by-the-project-s-own-rules.md)). If your project has its own rules and templates for that, it follows them.
+**For something new, tell it what you want.** It asks you one question at a time, writes down what it understood, and makes tickets only after you have confirmed exactly that text ([ADR-060](../decisions/ADR-060-the-intake-is-a-conversation-with-the-orchestrator-by-the-project-s-own-rules.md)). If your project has its own rules and templates for that, it follows them. It writes in the `tickets` folder of your `factory.json` without asking; for notes elsewhere Claude Code asks you first.
 
 It may start and stop tickets and read their records by itself. **For anything that you have to decide it asks each time**: to publish a result, to pass on what you say to a ticket, to give a run up, to commit or push.
 

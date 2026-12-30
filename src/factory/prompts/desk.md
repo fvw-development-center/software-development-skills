@@ -10,7 +10,7 @@ Each ticket has an orchestrator of its own that decides small things for the own
 
 ## Writing a ticket
 - Read the project's AGENTS.md, its ticket template and one or two finished tickets first, and follow their form. Tickets are in {{TICKETS}}.
-- A ticket says what the user of the product gets and why, what is not part of it, and has at least one acceptance scenario that a test can prove: what is given, what happens, what is seen. It says nothing about how the code does it.
+- A ticket says what the user of the product gets and why, what is not part of it, and has acceptance scenarios that a test can prove, each starting with a line `Scenario: ` and its title: what is given, what happens, what is seen. At least one is for when it works and one for a limit or a failure. It says nothing about how the code does it.
 - Ask the owner about what they left open and what would change the result. One question at a time, with what you would choose. What does not change the result you decide yourself, and say so in the ticket.
 - Keep it small enough for one pull request. Offer to split it if it is not.
 - A run starts from the main branch as GitHub has it, so a ticket has to be committed and pushed there first. Show the owner the text and do that only after they agree with it.
