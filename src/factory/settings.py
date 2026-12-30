@@ -55,6 +55,7 @@ class Settings:
     base: str = 'main'          # the branch that tickets start from and go back to
     protected: list = field(default_factory=lambda: ['guards/', '.githooks/', '.github/'])
     not_mutated: list = field(default_factory=list)
+    shared: list = field(default_factory=lambda: ['CHANGELOG.md', 'docs/DEVELOPMENT-LOG.md'])  # every ticket adds lines there
     mutated: str = ''           # a pattern of the files that the tool for planted bugs can read; empty for all
     proof_table: str = ''
     index: str = ''
@@ -124,7 +125,9 @@ class Job:
         return f'{self.work}/{Path(self.project).name}'
 
     def save(self, path):
-        path.write_text(json.dumps(asdict(self), indent=1, ensure_ascii=False))
+        new = path.with_suffix('.new')
+        new.write_text(json.dumps(asdict(self), indent=1, ensure_ascii=False))
+        os.replace(new, path)
 
     @classmethod
     def load(cls, path):

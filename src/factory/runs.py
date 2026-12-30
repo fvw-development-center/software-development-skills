@@ -12,7 +12,7 @@ import time
 from .others import fate, unmerged
 from .panes import herdr, workspace, workspaces
 from .record import GOING, MERGED, Record, Trouble
-from .settings import open_job
+from .settings import newest, open_job
 
 
 def listed(home):
@@ -38,11 +38,28 @@ def go_on(folder, project, ticket):
     return True
 
 
+def begun(home, job):
+    folder = home.folder(job.project, job.ticket)
+    return folder.exists() and (Record(folder).busy() or Record(folder).begun())
+
+
+def renewed(home, job):
+    """A run in which no agent has done anything starts from the newest commit, also if `factory ready` checked an older one."""
+    kept = home.folder(job.project, job.ticket) / 'job.json'
+    if not kept.exists() or begun(home, job) or newest(Path(job.project))[0] == job.start:
+        return job
+    record = Record(kept.parent)
+    record.state['done'].pop('ready', None)
+    record.save()
+    kept.unlink()
+    return open_job(home, job.project, job.ticket, claim=False)
+
+
 def start(home, project, tickets):
     # All of them first, so that a wrong name starts none.
-    jobs = [open_job(home, project, ticket, claim=False) for ticket in tickets]
+    jobs = [renewed(home, open_job(home, project, ticket, claim=False)) for ticket in tickets]
     for job in jobs:
-        first = unmerged(home, job, {one.ticket for one in jobs}) if not (home.folder(job.project, job.ticket) / 'job.json').exists() else []
+        first = [] if begun(home, job) else unmerged(home, job, {one.ticket for one in jobs})
         if first:
             raise Trouble(f'{job.ticket} depends on {", ".join(first)}, not merged yet; start it after that. Nothing was started')
     ways = []

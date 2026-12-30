@@ -120,11 +120,11 @@ class Ticket:
             problem = self.checks.build(head, step) if head != designed else NOTHING
             if not problem:
                 self.record.state['accepted'] = head
+                self.others.hold(self.checks.code(head))
             return problem
 
         self.authors.write('build', 'builder', self.prompts.fill('build.md'))
         head = self.authors.settled('build', 'builder', thorough)
-        once('build-holds', lambda: self.others.hold(self.checks.code(head)))
         facts = once('code-review-facts', lambda: self.checks.facts(head, 'code-review', designed))
         first = {**{who: self.prompts.fill('code-review.md', FACTS=facts) for who in readers['code']},
                  **{who: self.prompts.fill('before.md', FACTS=facts) for who in readers['before']}}
@@ -155,20 +155,18 @@ class Ticket:
         return self.checks.design(head, self.whole_epic())
 
     def clear(self, head):
-        """The design once nobody else changes its files. If the ticket had to wait for that, the design is checked against
-        what the others built, and only then something is built on it."""
+        """The design once nobody else changes its files. If the main branch has another version of one of them by then, the
+        design is checked against that, and only then something is built on it."""
         turn, once = 0, self.record.once
         while True:
             turn += 1
             name = f'clear-{turn}'
             waited = once(f'{name}-waited', lambda: self.others.wait(self.checks.planned(head)))
-            commit = waited and once(f'{name}-main', self.branch.newer)
-            if not waited:
+            commit = once(f'{name}-main', lambda: self.branch.newer(None if waited else self.checks.planned(head)))
+            if not commit:
                 return head
-            if not commit:  # Whoever held the files gave them up.
-                continue
             torn = self.branch.join(name, commit)
-            text = self.prompts.fill('design-again.md', WHO=', '.join(waited), TORN=left(torn))
+            text = self.prompts.fill('design-again.md', WHO=', '.join(waited) or 'another ticket', TORN=left(torn))
             self.authors.write(name, 'architect', text)
             before, head = head, self.authors.settled(name, 'architect', self.designs)
             readers = self.c.readers['design']
@@ -250,11 +248,12 @@ class Ticket:
             if torn:
                 self.authors.write(name, 'builder', self.prompts.fill('join.md', TORN=left(torn)))
             before, head = head, self.authors.settled(name, 'builder', thorough)
-            if self.checks.own_change(head) == own:
+            if not torn and self.checks.own_change(head) == own:
                 continue
             read = self.review.rounds(f'{name}-review', 'code', self.last_readers(), {}, 'builder', quick, head, since=before,
                                       families=self.know_all(), also=self.lists(last=True), said=MOVED.format(what='change'))
             head = read if read == head else self.finish(read, quick, thorough, f'{name}-final')
+            self.record.state['report'] = f'{name}-report'  # The one from before is about another version.
 
     def finish(self, head, quick, thorough, name='final'):
         """The full check and the planted bugs on the finished ticket. A correction that changes the product is read once

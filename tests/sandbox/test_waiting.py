@@ -85,6 +85,7 @@ class WaitingTest(SandboxFixture):
                 (states('blocked', 'unknown'), None, 'waits for you'), (states('working'), None, 'unknown'),
                 (states('working', 'unknown'), [], 'works'), (states('idle', 'unknown'), [], 'unknown'),
                 (states('idle'), runs('works', 'waits for you'), 'waits for you'), ([], runs('works', 'stands still'), 'works'),
+                ([], runs('waits for DEM-T-002', 'finished'), 'works'),
                 (states('idle'), runs('stands still'), 'stands still'), (states('idle'), runs('finished', 'stopped'), 'quiet'),
                 ([], [], 'quiet'), (None, [], 'unknown')):
             with self.subTest(agents=agents, tickets=tickets):
