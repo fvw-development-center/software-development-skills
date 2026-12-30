@@ -12,7 +12,7 @@ from factory.__main__ import main
 from factory.harness import HARNESSES
 from factory.line import Line
 from factory.others import Others, fate
-from factory.record import MERGED, Record, Trouble, Waiting
+from factory.record import GOING, MERGED, Record, Trouble, Waiting
 from factory.settings import Home
 from support.ticket_play import ADR, GOOD, MINUS, NOTE, TABLE, Play, sh
 
@@ -47,7 +47,7 @@ class ManyTest(Play):
         folder = self.root / 'runs/toy' / name.lower()
         record = Record(folder)
         (folder / 'project').write_text(str(self.project))
-        record.state.update(claim={'at': at, 'files': list(files), 'builds': builds}, **state)
+        record.state.update({'traced': True, 'claim': {'at': at, 'files': list(files), 'builds': builds}, **state})
         record.save()
         return folder
 
@@ -338,6 +338,24 @@ class ManyTest(Play):
             self.assertEqual(Record(checked).state['done'], {})
         self.assertEqual(went, ['TOY-T-001', 'TOY-T-002'])
         self.assertEqual(Record(folder).stands()[0], 'merged')
+
+    def test_a_finished_ticket_that_was_only_checked_here_holds_nobody_up(self):
+        (self.project / 'tickets/TOY-T-002-double.md').write_text(NOTE.replace('T-001', 'T-002') + '- Dependencies: TOY-T-001\n')
+        self.commit()
+        folder, went = self.root / 'runs/toy/toy-t-001', []
+        with mock.patch('factory.ticket.Ticket.ready', lambda one: one.job.save(folder / 'job.json') or True):
+            self.assertEqual(main(['ready', 'toy-t-001'], self.project), 0)
+        self.assertEqual(main(['allow', 'toy-t-001', 'pull_request'], self.project), 0)
+        self.assertEqual(main(['list'], self.project), 0)
+        self.assertEqual(json.loads(self.print.call_args.args[0])['stands'], 'not started')
+        runs.wait(Home.here(), self.project)
+        self.assertIn('nothing new', self.print.call_args.args[0])
+        with mock.patch.object(runs, 'go_on', lambda *run: went.append(run[2]) or True):
+            self.assertEqual(main(['start', 'toy-t-002'], self.project), 0)
+            self.assertIn('depends on TOY-T-001, which never ran here', self.print.call_args.args[0])
+            (folder / GOING).write_text('1')  # It was started, and cut off before an agent did anything.
+            self.assertEqual(main(['start', 'toy-t-002'], self.project), 1)
+        self.assertEqual(went, ['TOY-T-002'])
 
     def test_a_merge_is_told(self):
         self.commit()

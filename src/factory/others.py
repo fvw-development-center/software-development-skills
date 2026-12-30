@@ -25,16 +25,21 @@ def fate(folder, project):
     return {'MERGED': 'merged', 'CLOSED': 'gone'}.get(said, 'open')
 
 
-def unmerged(home, job, together):
-    """The tickets that this one names under its dependencies and that are not merged: those with a run here, and those that
-    are to start together with it."""
+def named(job):
+    """The tickets that this one names under its dependencies."""
     note = git(job.project, 'show', f'{job.start}:{job.file}')
     # The line and what is indented below it.
-    named = re.findall(r'^([ \t]*)[-*]?[ \t]*Dependencies\b[^:\n]*:(.*(?:\n\1[ \t]+\S.*)*)', note, re.M | re.I)
-    ids = {one for _, text in named for one in re.findall(r'\b[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)*-\d+\b', text.upper())}
-    folders = {one: home.folder(job.project, one) for one in ids - {job.ticket}}
-    return sorted(one for one, folder in folders.items()
-                  if one in together or (folder / 'project').exists() and fate(folder, job.project) != 'merged')
+    lines = re.findall(r'^([ \t]*)[-*]?[ \t]*Dependencies\b[^:\n]*:(.*(?:\n\1[ \t]+\S.*)*)', note, re.M | re.I)
+    return {one for _, text in lines for one in re.findall(r'\b[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)*-\d+\b', text.upper())} - {job.ticket}
+
+
+def unmerged(home, job, together):
+    """Of the tickets that this one depends on, those that have to be merged first and those that never ran here. The first are
+    those with a run that is not merged, and those that are to start together with it."""
+    folders = {one: home.folder(job.project, one) for one in named(job)}
+    ran = {one for one, folder in folders.items() if (folder / 'project').exists() and Record(folder).started()}
+    first = {one for one in folders if one in together or one in ran and fate(folders[one], job.project) != 'merged'}
+    return sorted(first), sorted(folders.keys() - ran - first)
 
 
 class Others:
