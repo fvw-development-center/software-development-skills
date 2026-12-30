@@ -37,7 +37,7 @@ from factory.settings import Home, git, omp_models, open_job  # noqa: E402
 from factory.ticket import Ticket  # noqa: E402
 
 COMMANDS = {'ready': False, 'run': False, 'status': False, 'talk': True, 'ask': True, 'answer': True, 'allow': True, 'forbid': True}
-STARTS = ('ready', 'run', 'allow')  # The others are about a run that is there.
+STARTS = ('ready', 'run', 'allow', 'forbid')  # The others are about a run that is there.
 PUBLISHED = {'pull_request', 'issues', 'merge'}
 WORK = '/factory/work'  # the projects of a container
 

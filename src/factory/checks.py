@@ -43,7 +43,7 @@ class Checks:
         return not path.startswith((self.c.docs, self.c.tickets)) and path not in self.c.shared
 
     def scenarios(self):
-        return [name.strip() for name in re.findall(r'^\s*Scenario(?: Outline)?:\s*(.+)$', self.wording(self.job.first), re.M)]
+        return [name.strip() for name in re.findall(r'^\s*Scenario(?: Outline)?:\s*(.+)$', self.wording(self.job.start), re.M)]
 
     def wording(self, commit):
         """The text of the ticket without its head and without links to the documents, which may come at any time."""
@@ -123,12 +123,14 @@ class Checks:
     def lost(self, head):
         """What other tickets wrote into the common pages has to stay there."""
         def proofs(commit):
-            """Each section, and the first cell of each of its rows."""
+            """Each section, the first cell of each of its rows, and whether that names a test."""
             found, section = set(), ''
             for line in (self.show(commit, self.c.proof_table) or '').splitlines():
                 section = squeezed(line[2:]) if line.startswith('## ') else section
                 cell = squeezed(line.split('|')[1]).strip('-: ') if line.startswith('|') else ''
                 found.add(f'{section}: {cell}' if cell else section)
+                if cell and any(re.search(self.c.test_file, path) for path in re.findall(r'`([^`]+)`', line)):
+                    found.add(f'{section}: {cell}, with its test')
             return {one for one in found if one and not re.match(rf'{re.escape(self.job.ticket)}\b', one)}
 
         def links(commit):

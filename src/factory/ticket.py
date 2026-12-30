@@ -12,10 +12,10 @@ from .authors import Authors
 from .branch import Branch
 from .checker import Checker
 from .checks import Checks
-from .landing import Landing, left
+from .landing import Landing
 from .line import Line
 from .orchestrator import Orchestrator
-from .others import Others
+from .others import Others, fate
 from .panes import Panes
 from .place import Place
 from .proofs import Proofs
@@ -80,6 +80,7 @@ class Ticket:
     def run(self):
         """The whole ticket. A finished one publishes what the owner allowed since."""
         state = self.record.state
+        self.record.over()
         state.update(ended=False, waits=[])
         (self.record.folder / GOING).write_text(str(os.getpid()))
         self.panes.begin(self.record.folder / 'progress.txt')
@@ -181,8 +182,8 @@ class Ticket:
             commit = once(f'{name}-main', lambda: self.branch.newer(None if waited else self.checks.planned(head)))
             if not commit:
                 return head
-            torn = self.branch.join(name, commit)
-            text = self.prompts.fill('design-again.md', WHO=', '.join(waited) or 'another ticket', TORN=left(torn))
+            told = self.branch.join(name, commit)
+            text = self.prompts.fill('design-again.md', WHO=', '.join(waited) or 'another ticket', TOLD=told)
             self.authors.write(name, 'architect', text)
             before, head = head, self.authors.settled(name, 'architect', self.designs)
             readers = self.c.readers['design']
@@ -268,17 +269,21 @@ class Ticket:
             head = read
 
     def publish(self, head):
-        allowed, once, later, link = self.record.allowed(), self.record.once, self.record.put_off(), None
-        if 'pull_request' in allowed:
+        """What the owner allows is looked up each time, because they can take it back meanwhile."""
+        allowed, once, later, link = self.record.allowed, self.record.once, self.record.put_off(), None
+        if self.record.state.get('link') and fate(self.record.folder, self.job.project) == 'gone':
+            self.record.log('NOT PUBLISHED, because the pull request was closed', head=head, link=self.record.state['link'])
+            return
+        if 'pull_request' in allowed():
             link = once(f'pull-request-{head}', lambda: pull_request(self.place, self.job, head, summary(self.job, self.record)))
             self.record.state['link'] = link
             self.record.save()  # Other tickets read it there.
-        if 'issues' in allowed:
-            for f in later:
+        for f in later:
+            if 'issues' in allowed():
                 made = once(f'issue-{f["id"]}', lambda: issue(self.job, f, link, self.record.state['run']))
                 self.record.finding({'id': f['id'], 'issue': made})
         self.record.log('PUBLISHED' if link else 'READY, NOT PUBLISHED', head=head, link=link,
-                        issues_not_filed=0 if 'issues' in allowed else len(later))
+                        issues_not_filed=sum(f'issue-{f["id"]}' not in self.record.state['done'] for f in later))
         self.place.run(f'rm -rf {self.job.work}/tmp', '/')
         shutil.rmtree(self.reading.folder, ignore_errors=True)
 
@@ -295,4 +300,4 @@ class Ticket:
 
 NOTHING = 'Nothing is committed since the design.'
 MOVED = ('Other tickets were merged meanwhile, and their change was taken in. FIX.patch shows it together with what is different in '
-         'the {what} of this ticket since you last read it. Judge only this ticket: whether it still holds with the new code.')
+         'the {what} of this ticket since you last read it. Judge only this ticket, by its text as it is now: whether it still holds with the new code.')

@@ -3,6 +3,7 @@
 A finished ticket has a list of things that still came up, one after the other: the main branch moved, or the checks on
 GitHub fail. Each is worked off to its end before the next one is looked for, also after a restart."""
 from contextlib import suppress
+import hashlib
 import json
 import re
 import time
@@ -11,26 +12,9 @@ from .others import fate
 from .publish import run
 from .record import Trouble, alone
 
-GREEN = ('SUCCESS', 'NEUTRAL', 'SKIPPED')
-PATIENCE = 600  # seconds in which GitHub has to know about a push and to start the checks
-
-
-def left(torn):
-    return (f' Git could not join these files and left both versions in them, in a merge that is not finished: {", ".join(torn)}. '
-            'Join them so that what each side wants still holds, and commit that merge.' if torn else '')
-
-
-def checks(about):
-    """The checks of a pull request that have not ended, and those that failed, by their link."""
-    open_, failed = [], {}
-    for one in about['statusCheckRollup'] or ():
-        name, link = one.get('name') or one.get('context'), one.get('detailsUrl') or one.get('targetUrl') or ''
-        ended = one.get('conclusion') if 'conclusion' in one else one.get('state')  # Two kinds of checks, two forms.
-        if ended in (None, '', 'PENDING', 'EXPECTED'):
-            open_.append(name)
-        elif ended not in GREEN:
-            failed[link or name] = name
-    return open_, failed
+GOOD = {'pass', 'skipping', 'success', 'skipped', 'neutral'}  # what GitHub calls a check or a workflow run that is in order
+PATIENCE = 600  # seconds in which GitHub has to know about a push, to start the checks, and to run a failed one again
+CALM = 120  # seconds for which all has to stay green where no workflow run says whether more checks are to come
 
 
 class Landing:
@@ -65,11 +49,11 @@ class Landing:
         """Joined, with the full checks again. It is read again if its own change is not the same any more."""
         t = self.ticket
         own = self.record.once(f'{name}-own', lambda: t.checks.own_change(head))
-        torn = t.branch.join(name, commit)
-        if torn:
-            t.authors.write(name, 'builder', t.prompts.fill('join.md', TORN=left(torn)))
+        told = t.branch.join(name, commit)
+        if told:
+            t.authors.write(name, 'builder', t.prompts.fill('join.md', TOLD=told))
         joined = t.authors.settled(name, 'builder', t.thorough)
-        if not torn and t.checks.own_change(joined) == own:
+        if not told and t.checks.own_change(joined) == own:
             return joined
         return self._read(name, joined, head, t.moved('change'))
 
@@ -86,26 +70,29 @@ class Landing:
     def merge(self, head):
         """Merges the pull request if the owner allowed it: only the commit that was read and checked, only on the newest main
         branch, and only when the checks on GitHub are green."""
-        if self._allowed() and self._wanted():
+        if self._allowed():
             self._work_off(head, self._try)
 
     def _allowed(self):
         return {'pull_request', 'merge'} <= {*self.record.allowed()}
 
+    def _consent(self, key, question):
+        """The owner's word about this merge. Record.allowed takes a no for good."""
+        return self.record.ask_owner(f'merge-{key}', question, {
+            'yes': 'it is merged', 'no': 'the pull request stays open, and the factory may not merge it any more'})[0] == 'yes'
+
     def _wanted(self):
-        """Whoever allowed the merge did not know yet what the last reader or a proof would say."""
+        """Whoever allowed the merge did not know yet what a last reader or a proof would say. A yes is for these faults only."""
         faults = [f'Not met, says the last reader: {name}' for name in self.record.unmet()] + [
             f'Proven, and put off: {f["title"]} ({f.get("reason")})' for f in self.record.put_off() if f.get('blocks') and f.get('holds')]
-        if not faults:
-            return True
-        return self.record.ask_owner(
-            f'merge-with-{len(faults)}-faults', f'{self.job.ticket} may be merged, but it has faults that you should know '
-            'first:\n- ' + '\n- '.join(faults) + '\nShould it be merged as it is?',
-            {'yes': 'it is merged', 'no': 'the pull request stays open'})[0] == 'yes'
+        told = '\n- '.join(faults)
+        return not faults or self._consent(
+            f'with-faults-{hashlib.sha256(told.encode()).hexdigest()[:12]}', f'{self.job.ticket} may be merged, but it has faults '
+            f'that you should know first:\n- {told}\nShould it be merged as it is?')
 
     def _try(self, head, pause=30):
         """Merges it as soon as that is right. Returns what has to be done first, or None if there is nothing more to do."""
-        state, began, silent = self.record.state, time.monotonic(), None
+        state, began, silent, green = self.record.state, time.monotonic(), None, None
         if f'pull-request-{head}' not in state['done']:
             self.ticket.publish(head)
         state['waits'] = ['the checks on GitHub']
@@ -114,62 +101,97 @@ class Landing:
         try:
             while True:
                 with alone(self.record.folder.parent):  # Two tickets that merge at once would not know of each other.
+                    now = time.monotonic()
                     try:
-                        became, moved, about = fate(self.record.folder, self.job.project), self._moved(), self._view()
+                        became = fate(self.record.folder, self.job.project)
+                        moved, about = became == 'open' and self._moved(), became == 'open' and self._view(head)
                         silent = None
                     except Trouble:  # GitHub may answer again in a while.
-                        silent = silent or time.monotonic()
-                        if time.monotonic() - silent > PATIENCE:
+                        silent, green = silent or now, None
+                        if now - silent > PATIENCE:
                             raise
                     else:
-                        if became != 'open' or not self._allowed():
+                        if became != 'open' or not self._allowed() or not self._wanted():
                             self.record.log({'merged': 'MERGED', 'gone': 'the pull request was closed'}.get(
                                 became, 'merging is not allowed any more'), link=state['link'])
                             return None
                         if moved:
                             return moved
-                        open_, failed = checks(about)
-                        same = about['headRefOid'] == head  # GitHub needs a moment after a push.
-                        if same and not open_ and failed and not failed.keys() & {*state.get('failed', ())}:
-                            return {'github': failed}  # One that was looked at already is about to run again.
-                        if state.get('asked') != head and self._ready(same, about, time.monotonic() - began > PATIENCE):
+                        late = now - began > PATIENCE
+                        if about['failed'] and not about['open'] and (late or about['failed'].keys() - self._seen(head)):
+                            return {'github': about['failed']}
+                        green = (green or now) if self._green(head, about, late) else None
+                        if state.get('asked') == head:  # Where GitHub merges one after the other, this takes a while.
+                            if now - began > 6 * PATIENCE:
+                                state['asked'] = None
+                                raise Trouble('GitHub took the request to merge an hour ago, but the pull request is still open')
+                        elif green is not None and now - green >= (pause if about['runs'] else CALM):
                             run('gh', 'pr', 'merge', state['link'], f'--{self.job.settings.merge}', '--match-head-commit', head,
                                 cwd=self.job.project)
                             state['asked'] = head
+                            self.record.save()
                             continue
-                now = time.monotonic()
                 time.sleep(pause)
                 self.record.rest(time.monotonic() - now)
         finally:
             state['waits'] = []
             self.record.save()
 
-    def _view(self):
-        return json.loads(run('gh', 'pr', 'view', self.record.state['link'], '--json', 'headRefOid,statusCheckRollup',
-                              cwd=self.job.project))
+    def _seen(self, head):
+        """The failures of this commit about which something was done already. They stay in sight until they run again."""
+        return {link for commit, link in self.record.state.get('failed', ()) if commit == head}
 
-    def _ready(self, same, about, late):
-        open_, failed = checks(about)
-        if not same:
+    def _view(self, head):
+        """What GitHub shows for the pull request: the checks and workflow runs that have not ended, and those that failed, by
+        their link. Of one that ran several times only the newest counts."""
+        def ask(*command):
+            return json.loads(run('gh', *command, cwd=self.job.project))
+        link = self.record.state['link']
+        about = ask('pr', 'view', link, '--json', 'headRefOid,baseRefName,statusCheckRollup')
+        runs, open_, failed = {}, [], {}
+        if about['headRefOid'] == head:
+            for one in ask('pr', 'checks', link, '--json', 'name,bucket,link') if about['statusCheckRollup'] else ():
+                if one['bucket'] == 'pending':
+                    open_.append(one['name'])
+                elif one['bucket'] not in GOOD:
+                    failed[one['link'] or one['name']] = one['name']
+            if self._workflows():
+                for one in ask('run', 'list', '--commit', head, '--limit', '100', '--json',
+                               'workflowDatabaseId,event,workflowName,status,conclusion,url'):  # The newest comes first.
+                    runs.setdefault((one['workflowDatabaseId'], one['event']), one)
+        for one in runs.values():
+            if one['status'] != 'completed':
+                open_.append(one['workflowName'])
+            elif one['conclusion'] not in GOOD and not any(link.startswith(f'{one["url"]}/') for link in failed):
+                failed[one['url']] = one['workflowName']  # Such as one that could not start.
+        return {'head': about['headRefOid'], 'base': about['baseRefName'], 'runs': len(runs), 'open': open_, 'failed': failed}
+
+    def _workflows(self):
+        return bool(self.ticket.checks.git(f'ls-tree --name-only {self.job.start} .github/workflows/').strip())
+
+    def _green(self, head, about, late):
+        """Whether nothing on GitHub speaks against the merge at this moment."""
+        if about['base'] != self.job.settings.base:
+            raise Trouble(f'the pull request goes into {about["base"]}, and it was checked for {self.job.settings.base}')
+        if about['head'] != head:
             if late:
-                raise Trouble(f'the pull request is at {about["headRefOid"][:12]}, which the factory did not check')
+                raise Trouble(f'the pull request is at {about["head"][:12]}, which the factory did not check')
+            return False  # GitHub needs a moment after a push.
+        if about['open'] or about['failed']:
             return False
-        if about['statusCheckRollup'] or not self.ticket.checks.git(f'ls-tree --name-only {self.job.start} .github/workflows/').strip():
-            return not open_ and not failed
-        if not late and 'merge-without-checks' not in self.record.owner['answers']:
-            return False
+        if about['runs'] or not self._workflows():
+            return True
         # Nobody can say whether checks that do not start would be green.
-        word, _ = self.record.ask_owner('merge-without-checks', f'GitHub starts no checks for the pull request of {self.job.ticket}, '
-                                        'although the project has some. Should it be merged without them?',
-                                        {'yes': 'it is merged', 'no': 'it is not merged'})
-        if word == 'no':
-            raise Trouble('GitHub starts no checks for the pull request, and without them it is not merged')
-        return True
+        key = f'without-checks-{head[:12]}'
+        return (late or f'merge-{key}' in self.record.owner['answers']) and self._consent(
+            key, f'GitHub starts no workflow for the pull request of {self.job.ticket}, although the project has some. Should it be '
+            'merged without them?')
 
     def _correct(self, name, failed, head):
         """The checks on GitHub fail although the same ones passed here. The orchestrator says what is done about it."""
         t = self.ticket
-        told = self.record.once(f'{name}-log', lambda: self._logs(failed))
+        told = self.record.once(f'{name}-log', lambda: self._logs(failed) + (
+            '\n\nThis was decided about before, and nothing has run again since.' if failed.keys() <= self._seen(head) else ''))
         times = sum('github' in what for key, what in self.record.state['done'].items() if re.fullmatch(r'after-\d+', key))
         way, words = t.orchestrator.ask(
             name, f'The checks on GitHub fail for {self.job.ticket}, although the project\'s full check passes here:\n\n{told}\n\n'
@@ -181,7 +203,7 @@ class Landing:
         else:
             t.authors.write(name, 'builder', t.prompts.fill('github.md', PROBLEM=f'{told}\n\n{words}'))
         fixed = t.authors.settled(name, 'builder', t.thorough) if way == 'correct' else head
-        self.record.state['failed'] = [*self.record.state.get('failed', ()), *failed]
+        self.record.state['failed'] = [*self.record.state.get('failed', ()), *([head, link] for link in failed)]
         if fixed == head or t.checks.tests_only(head, fixed):
             return fixed
         return self._read(name, fixed, head, 'The checks on GitHub failed, and this corrects the cause.')
