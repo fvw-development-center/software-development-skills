@@ -3,6 +3,7 @@ from pathlib import Path
 import shlex
 import subprocess
 
+from .checks import wording
 from .others import fate
 from .record import Trouble
 from .settings import NO_HOOKS, git, newest
@@ -42,7 +43,10 @@ class Branch:
         if commit == self.job.start:
             return None
         changed = git(self.job.project, '-c', 'core.quotePath=false', 'diff', '--name-only', '--no-renames', self.job.start, commit)
-        return commit if files is None or {*files, self.job.file} & {*changed.splitlines()} else None
+        if files is None or {*files} & {*changed.splitlines()}:
+            return commit
+        before, now = (wording(git(self.job.project, 'show', f'{one}:{self.job.file}')).split() for one in (self.job.start, commit))
+        return commit if before != now else None
 
     def _another_text(self, commit):
         """Whether the ticket says something else there. If so, only the owner can say that the run goes on with it."""

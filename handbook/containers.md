@@ -64,7 +64,7 @@ The project describes itself in a [`factory.json`](factory-json.md). The factory
 
 **Many tickets can run at the same time.** Name them all to your orchestrator, or start them with one `factory start`. There is no fixed number.
 
-- A ticket that depends on an unfinished one starts after that is merged. Say so in its note, in a line such as `Dependencies: SHOP-T-001`.
+- A ticket that depends on an unfinished one starts after that is merged. Say so in its note, in a line such as `Dependencies: SHOP-T-001`, before it starts. A run that has begun does not look at it again.
 - If the designs of two tickets change the same file, the later one waits before it builds, until the other is merged. `factory list` and its workspace say `waits for SHOP-T-001`. **It is your merge that lets it go on.** Then its design is checked again with the new code.
 - After a merge, start the finished tickets whose pull requests are still open once more, or let your orchestrator do it. They take in the change, repeat their checks and update the pull request.
 - Full test suites and planted bugs of all tickets wait in one line. One runs for every 4 processors and 4 GB that the container has, so give a factory for many tickets more of both.

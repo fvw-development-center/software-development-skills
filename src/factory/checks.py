@@ -11,6 +11,11 @@ def squeezed(text):
     return re.sub(r'\s+', ' ', text).strip()
 
 
+def wording(note):
+    """The text of a ticket without its head and without links to the documents, which may come at any time."""
+    return re.sub(r'^\s*- \[\[.+\]\][ \t]*\n', '', re.sub(r'\A---\n.*?\n---\n', '', note, flags=re.S), flags=re.M)
+
+
 class Checks:
     """The commits of a ticket. Each method that judges returns what is wrong, or None."""
 
@@ -46,9 +51,7 @@ class Checks:
         return [name.strip() for name in re.findall(r'^\s*Scenario(?: Outline)?:\s*(.+)$', self.wording(self.job.start), re.M)]
 
     def wording(self, commit):
-        """The text of the ticket without its head and without links to the documents, which may come at any time."""
-        note = re.sub(r'\A---\n.*?\n---\n', '', self.show(commit, self.job.file) or '', flags=re.S)
-        return re.sub(r'^\s*- \[\[.+\]\][ \t]*\n', '', note, flags=re.M)
+        return wording(self.show(commit, self.job.file) or '')
 
     def copy(self, name, head):
         """A clean copy of a commit, ready to run."""
