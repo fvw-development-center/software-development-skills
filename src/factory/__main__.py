@@ -1,13 +1,17 @@
 """The software factory: takes a ticket of this project to a pull request.
 
   factory ready TICKET             check that a run can start, without any model
-  factory run TICKET               start, or go on from the last finished step
+  factory start TICKET...          start, or go on from the last finished step; it goes on when this terminal closes
+  factory run TICKET               the same for one ticket, here in this terminal
+  factory wait                     until a ticket finishes, breaks off or has a question
   factory status TICKET            where it is and what it used
   factory talk TICKET TEXT         ask its orchestrator something, or tell it something; also while the run goes on
   factory answer TICKET TEXT       the owner's answer to a question that waits; then run again
   factory allow TICKET WHAT...     what may be published: pull_request, issues; also while the run goes on
   factory list                     every run of this machine and how it stands, one JSON object on each line
   factory models [FOLDER]          the models that a project uses through OMP, or the factory by itself, as JSON
+  factory desk                     the orchestrator that writes tickets with the owner and follows them
+  factory up                       after a start of the container: the orchestrators, and every run that was cut off
 
 Run it in the project's checkout. It ends with 0 when the ticket is ready, 1 when something outside the ticket broke (run
 it again), 2 when it was called wrongly, 3 when it waits for the owner and 4 when the owner stopped it."""
@@ -18,33 +22,44 @@ import sys
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from factory.record import Record, Stopped, Trouble, Waiting  # noqa: E402
-from factory.settings import Home, omp_models, open_job  # noqa: E402
+from factory import runs  # noqa: E402
+from factory.desk import desk  # noqa: E402
+from factory.record import Stopped, Trouble, Waiting  # noqa: E402
+from factory.settings import Home, git, omp_models, open_job  # noqa: E402
 from factory.ticket import Ticket  # noqa: E402
 
 COMMANDS = {'ready': False, 'run': False, 'status': False, 'talk': True, 'answer': True, 'allow': True}
 STARTS = ('ready', 'run', 'allow')  # The others are about a run that is there.
 PUBLISHED = {'pull_request', 'issues'}
+WORK = '/factory/work'  # the projects of a container
 
 
-def listed(home):
-    for folder, about in home.runs():
-        stands, question = Record(folder).stands()
-        yield {**about, 'stands': stands, 'question': question}
+def beside(command, names, home, project):
+    """The commands that are not about one ticket. False if it is none of them or was called wrongly."""
+    if command == 'models' and len(names) < 2:
+        print(json.dumps(omp_models(*names)))
+    elif command == 'list' and not names:
+        for line in runs.listed(home):
+            print(json.dumps(line, ensure_ascii=False))
+    elif command == 'up' and not names:
+        runs.up(home, WORK)
+    elif command == 'start' and names:
+        runs.start(home, project, names)
+    elif command in ('wait', 'desk') and not names:
+        root = Path(git(project, 'rev-parse', '--show-toplevel').strip())
+        runs.wait(home, root) if command == 'wait' else desk(home, root)
+    else:
+        return False
+    return True
 
 
 def main(argv, project='.'):
-    if argv == ['list']:
-        for line in listed(Home.here()):
-            print(json.dumps(line, ensure_ascii=False))
-        return 0
-    if argv[:1] == ['models'] and len(argv) < 3:
-        try:
-            print(json.dumps(omp_models(*argv[1:])))
-        except Trouble as why:
-            print(f'factory: {why}', file=sys.stderr)
-            return 1
-        return 0
+    try:
+        if argv and beside(argv[0], argv[1:], Home.here(), project):
+            return 0
+    except Trouble as why:
+        print(f'factory: {why}', file=sys.stderr)
+        return 1
     if len(argv) < 2 or argv[0] not in COMMANDS or bool(' '.join(argv[2:]).strip()) != COMMANDS[argv[0]] \
             or argv[0] == 'allow' and not set(argv[2:]) <= PUBLISHED:
         print(__doc__)
@@ -54,7 +69,7 @@ def main(argv, project='.'):
     try:
         home = Home.here()
         job = open_job(home, project, name, start=command in STARTS)
-        ticket = Ticket(job, home.folder(job.project, job.ticket), home.writer)
+        ticket = Ticket(job, home.folder(job.project, job.ticket), home)
         if command == 'status':
             print(json.dumps(ticket.status(), indent=1, ensure_ascii=False))
         elif command == 'talk':
@@ -83,7 +98,7 @@ def main(argv, project='.'):
         return 1
     finally:
         if ticket:
-            ticket.record.end()
+            ticket.end()
     return 0
 
 

@@ -218,8 +218,8 @@ def _claude(name, container, factory):
     return f'Claude Code of {name} has its own token, for a year'
 
 
-def login(name, only=None):
-    container, factory = factory_of(name)
+def _no_agents(name, container):
+    """In a container of the first factory every agent has a pane, and would go on with the login it started with."""
     try:
         agents = json.loads(in_factory(container, AGENTS))['result']['agents']
         if not isinstance(agents, list):
@@ -229,13 +229,19 @@ def login(name, only=None):
     if agents:
         raise Refused(f'{name} has {len(agents)} agents open, which would go on with the login they started with. Close them, or '
                       'stop the factory and start it')
+
+
+def login(name, only=None):
+    container, factory = factory_of(name)
     try:
-        # One with the first factory has none, and all its agents have a pane.
-        working = [one['ticket'] for one in runs(container) or () if one['stands'] == 'works']
+        tickets = runs(container)
     except (ValueError, KeyError, TypeError):
         raise Refused(f'the factory of {name} does not say which tickets it works on') from None
+    if tickets is None:
+        _no_agents(name, container)
+    working = [one['ticket'] for one in tickets or () if one['stands'] == 'works']
     if working:
-        raise Refused(f'{name} works on {", ".join(working)}; wait until it has ended, or stop the factory and start it')
+        raise Refused(f'{name} works on {", ".join(working)}; wait until it has ended')
     does = {'omp': _omp, 'claude': _claude}
     return '\n'.join([*(does[one](name, container, factory) for one in ([only] if only else does)), *pending()])
 

@@ -23,7 +23,7 @@ class WholeTicketTest(Play):
         self.assertNotIn('{{', ''.join(self.told.values()))
         self.assertIn('All is well', (ticket.record.folder / 'report.md').read_text())
         self.assertEqual(sorted(path.name for path in ticket.record.folder.iterdir()),
-                         ['job.json', 'log.jsonl', 'project', 'report.md', 'state.json', 'tmp'])
+                         ['job.json', 'log.jsonl', 'progress.txt', 'project', 'report.md', 'state.json', 'tmp'])
 
     def test_a_finished_run_does_nothing_twice(self):
         self.play()

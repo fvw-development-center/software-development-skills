@@ -1,0 +1,148 @@
+"""Tickets that go on by themselves, their panes in Herdr, and the orchestrator that the owner talks to (ADR-057)."""
+import json
+import os
+import sys
+from unittest import mock
+import unittest
+
+from factory import desk, runs
+from factory.__main__ import main
+from factory.record import GOING, Trouble, Waiting
+from factory.settings import SEATS, Home
+from support.ticket_play import Play
+
+HERDR = f'''#!{sys.executable}
+import json, pathlib, sys
+path = pathlib.Path(__file__).with_name('herdr.json')
+state = json.loads(path.read_text()) if path.exists() else dict(spaces={{}}, panes={{}}, said=[], made=0)
+args = sys.argv[1:]
+state['said'].append(args)
+result = {{}}
+def pane(space):
+    state['made'] += 1
+    state['panes'][f"{{space}}:p{{state['made']}}"] = dict(runs='', name='')
+    return f"{{space}}:p{{state['made']}}"
+if args[:2] == ['workspace', 'create']:
+    space = f"w{{state['made']}}"
+    state['spaces'][space] = args[args.index('--label') + 1]
+    result = dict(workspace=dict(workspace_id=space), root_pane=dict(pane_id=pane(space)))
+elif args[:2] == ['workspace', 'list']:
+    result = dict(workspaces=[dict(workspace_id=one, label=label) for one, label in state['spaces'].items()])
+elif args[:2] == ['workspace', 'rename']:
+    state['spaces'][args[2]] = args[3]
+elif args[:2] == ['workspace', 'close']:
+    del state['spaces'][args[2]]
+elif args[:2] == ['pane', 'split']:
+    result = dict(pane=dict(pane_id=pane(args[4].split(':')[0])))
+elif args[:2] == ['pane', 'close']:
+    del state['panes'][args[2]]
+else:
+    state['panes'][args[2]][dict(run='runs', rename='name')[args[1]]] = args[3]
+path.write_text(json.dumps(state))
+print(json.dumps(dict(result=result)))
+'''
+
+
+class RunsTest(Play):
+    def setUp(self):
+        super().setUp()
+        folder = self.root / 'bin'
+        folder.mkdir()
+        (folder / 'herdr').write_text(HERDR)
+        (folder / 'herdr').chmod(0o755)
+        patch = mock.patch.dict(os.environ, {'PATH': f'{folder}:{os.environ["PATH"]}', 'SOFTWARE_FACTORY_PANES': 'yes'})
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.addCleanup(lambda: self.end())  # Before the stand-in for Herdr goes.
+
+    def herdr(self):
+        return json.loads((self.root / 'bin/herdr.json').read_text())
+
+    def said(self):
+        return [call.args[0] for call in self.print.call_args_list if call.args]
+
+    def test_a_ticket_has_a_workspace_with_its_progress_and_a_pane_for_each_agent_at_work(self):
+        self.says['design.1'] = 'STOPPED: which way?'
+        self.way('design.1-stopped', 'ask_owner', 'Up or down?')
+        with self.assertRaises(Waiting):
+            self.play()
+        self.assertEqual(list(self.herdr()['spaces'].values()), ['TOY-T-001: waits for you'])
+        self.answer('down')
+        ticket = self.play()
+        herdr = self.herdr()
+        self.assertEqual(list(herdr['spaces'].values()), ['TOY-T-001: finished'])
+        first = [pane for pane, about in herdr['panes'].items() if 'progress.txt' in about['runs']]
+        self.assertEqual(list(herdr['panes']), first)  # Every agent's pane went with it.
+        names = [said[3] for said in herdr['said'] if said[:2] == ['pane', 'rename']]
+        self.assertEqual(names.count('build.1: builder'), 1)
+        self.assertIn('build.1: builder, builder', (ticket.raw / 'live/build.1-builder.txt').read_text())
+        progress = (ticket.record.folder / 'progress.txt').read_text()
+        self.assertIn('WAITING FOR THE OWNER\n                  question Up or down?', progress)
+
+    def test_a_herdr_that_does_not_answer_changes_nothing(self):
+        (self.root / 'bin/herdr').write_text('#!/bin/sh\nexit 1\n')
+        self.assertEqual(self.play().record.stands()[0], 'finished')
+
+    def test_a_ticket_goes_on_by_itself_and_what_became_of_it_is_told_once(self):
+        self.settings['commands']['full'] = 'false'
+        self.commit()
+        self.assertEqual(main(['start', 'toy-t-001', 'toy-t-009'], self.project), 1)  # A wrong name starts none.
+        self.assertFalse((self.root / 'runs/toy/toy-t-001/log.jsonl').exists())
+        self.assertEqual(main(['start', 'toy-t-001'], self.project), 0)
+        self.assertEqual(main(['wait'], self.project), 0)
+        told = json.loads(self.said()[-1])
+        self.assertEqual((told['ticket'], told['stands'], told['last']['step']), ('TOY-T-001', 'stands still', 'TROUBLE'))
+        self.assertEqual(main(['wait'], self.project), 0)
+        self.assertIn('nothing new', self.said()[-1])
+
+    def test_a_start_of_the_container_opens_the_orchestrators_and_goes_on_with_what_was_cut_off(self):
+        self.play()
+        folder, went = self.root / 'runs/toy/toy-t-001', []
+        with mock.patch.object(runs, 'go_on', lambda *run: went.append(run)):
+            for _ in range(2):
+                runs.up(Home.here(), self.root)
+            self.assertEqual(went, [])  # It ended by itself.
+            (folder / GOING).touch()
+            runs.up(Home.here(), self.root)
+        self.assertEqual(went, [(folder, str(self.project), 'TOY-T-001')])
+        spaces = self.herdr()['spaces']
+        self.assertEqual(list(spaces.values()).count('toy: orchestrator'), 1)
+        self.assertIn('factory desk', [pane['runs'] for pane in self.herdr()['panes'].values()])
+        (self.root / 'bin/herdr').write_text('#!/bin/sh\nexit 1\n')
+        with self.assertRaisesRegex(Trouble, 'no workspace'):
+            runs.up(Home.here(), self.root)
+
+    def test_the_orchestrator_has_to_ask_for_what_only_the_owner_gives(self):
+        given = desk.command(self.project, SEATS['orchestrator'], 'tickets/', 'an-id', self.root / 'runs')
+        rules = json.loads(given[given.index('--settings') + 1])['permissions']
+        self.assertEqual(rules['ask'], ['Bash(factory allow *)', 'Bash(factory answer *)'])
+        self.assertFalse([rule for rule in rules['allow'] if 'allow' in rule or 'answer' in rule or 'push' in rule])
+        self.assertIn('Edit(tickets/**)', rules['allow'])
+        self.assertEqual(given[given.index('--permission-mode') + 1], 'manual')
+        said = given[given.index('--append-system-prompt') + 1]
+        self.assertNotIn('{{', said)
+        self.assertIn('at least 80% of them', said)
+
+    def test_the_orchestrator_opens_once_it_has_a_login_and_goes_on_with_its_conversation(self):
+        token, opened = self.root / '.config/software-factory/claude.token', []
+
+        def given(_):
+            token.parent.mkdir(parents=True)
+            token.write_text('a-token 2027-01-01')
+        self.commit()
+        with mock.patch.dict(os.environ, {'HOME': str(self.root), 'SOFTWARE_FACTORY_WRITER': 'builder'}), \
+                mock.patch.object(desk.time, 'sleep', given), \
+                mock.patch.object(desk, 'run', lambda *args, **more: opened.append((args[0], more['env']))), \
+                mock.patch.object(desk, 'settings', lambda _: None):
+            self.assertEqual(main(['desk'], self.project), 0)
+            self.assertIn('factory-sandbox login', self.said()[0])
+            session = opened[0][0][-2]
+            (self.root / '.claude/projects/p').mkdir(parents=True)
+            (self.root / f'.claude/projects/p/{session}.jsonl').touch()
+            self.assertEqual(main(['desk'], self.project), 0)
+        self.assertEqual([call[-3:-1] for call, _ in opened], [['--session-id', session], ['--resume', session]])
+        self.assertEqual(opened[0][1]['CLAUDE_CODE_OAUTH_TOKEN'], 'a-token')
+
+
+if __name__ == '__main__':
+    unittest.main()

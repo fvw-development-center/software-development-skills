@@ -119,7 +119,7 @@ class FactoryLifecycleTest(FactoryLife):
         self.sandbox('create', 'one', fails='install Sysbox')
         self.assertFalse([call for call in self.docker()['calls'] if call[0] == 'run' or 'create' in call])
 
-    def test_the_image_is_built_once_from_the_factory_and_the_runtime_adapters_only(self):
+    def test_the_image_is_built_once_from_the_factory_only(self):
         tag = self.sandbox('image').strip()
         self.assertEqual(self.sandbox('image').strip(), tag)
         self.assertEqual(len([call for call in self.docker()['calls'] if call[0] == 'build']), 1)
@@ -129,16 +129,14 @@ class FactoryLifecycleTest(FactoryLife):
         with tarfile.open(fileobj=io.BytesIO(context)) as archive:
             names = archive.getnames()
             archive.extractall(self.root / 'image', filter='data')
-        copied = {name for name in names if not name.startswith(('factorylib/runtime/', 'factory/'))}
-        self.assertEqual(copied, {'Dockerfile', 'sandbox/factory-start', 'sandbox/close_panes.py', 'sandbox/factory',
-                                  'factorylib/__init__.py', 'factorylib/core.py'})
+        copied = {name for name in names if not name.startswith('factory/')}
+        self.assertEqual(copied, {'Dockerfile', 'sandbox/factory-start', 'sandbox/factory'})
         # The factory comes with the image, whole.
         said = subprocess.run([sys.executable, '-c', 'from factory import settings; print(settings.omp_models())'], check=True,
                               capture_output=True, text=True, cwd=self.root / 'image')
         self.assertIn('openai-codex/', said.stdout)
         self.assertEqual({name for name in names if name.startswith('factory/prompts/')},
                          {f'factory/prompts/{path.name}' for path in (ROOT / 'src/factory/prompts').glob('*.md')})
-        subprocess.run([sys.executable, '-c', 'from factorylib import runtime; runtime.shell_only'], check=True, cwd=self.root / 'image')
         self.docker(images={tag: {'software-factory.factory-image': 'another'}})
         self.sandbox('image')
         self.assertEqual(len([call for call in self.docker()['calls'] if call[0] == 'build']), 2)

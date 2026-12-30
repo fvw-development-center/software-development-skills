@@ -35,7 +35,7 @@ elif args[0] == 'exec':
     name = next(i for i, part in enumerate(args) if part in state['factories'])
     inside = here / 'factories' / args[name]
     command = [part.replace('/factory/', str(inside) + '/') for part in args[name + 1:]]
-    environment = dict(os.environ, HOME=str(inside / 'home'), FACTORY_NAME=args[name], PATH=str(here / 'inside') + ':' + os.environ['PATH'])
+    environment = dict(os.environ, HOME=str(inside / 'home'), FACTORY_NAME=args[name], FACTORY_ID='0000000a-0000-4000-8000-00000000000a', PATH=str(here / 'inside') + ':' + os.environ['PATH'])
     done = subprocess.run(command, env=environment, cwd=inside)
     sys.exit(done.returncode)
 '''
@@ -43,6 +43,8 @@ elif args[0] == 'exec':
 FACTORY = f'''#!{sys.executable}
 import json, os, pathlib, sys
 state = json.loads((pathlib.Path(__file__).parents[1] / 'docker.json').read_text())['factories'][os.environ['FACTORY_NAME']]
+if sys.argv[1:] == ['up'] and 'goes on' in state:
+    sys.exit(print(state['goes on']))
 if sys.argv[1:] != ['list'] or state.get('runs', []) is None:
     sys.exit('no answer')
 for run in state.get('runs', []):

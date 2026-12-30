@@ -238,7 +238,8 @@ class LoginsTest(unittest.TestCase):
         self.sandbox('login', 'one', 'omp')
         self.assertEqual(len(self.host('sandbox-clients.json')), 1)
 
-    def test_no_login_changes_while_an_agent_is_open(self):
+    def test_no_login_changes_while_an_agent_of_the_first_factory_is_open(self):
+        self.home('one', 'runs').write_text('null')  # It has no such program.
         self.home('one', 'agents').write_text(json.dumps(dict(result=dict(agents=[dict(agent='omp')]))))
         self.sandbox('login', 'one', fails='1 agents open')
         self.home('one', 'agents').write_text('something else')

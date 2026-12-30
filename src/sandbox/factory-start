@@ -1,7 +1,7 @@
 #!/bin/bash
 # The first process of a factory's container (ADR-042). In order: hold the data volume, write this start's identity,
-# start Docker and Herdr, close what Herdr restored from an earlier start, and only then accept connections. Any
-# failure ends the container, so no factory runs on a start that could be confused with an earlier one.
+# start Docker and Herdr, and only then accept connections. Any failure ends the container, so no factory runs on a start
+# that could be confused with an earlier one.
 set -euo pipefail
 fail() { printf 'factory-start: %s\n' "$1" >&2; exit 1; }
 volume=/factory
@@ -67,6 +67,12 @@ rm -f /var/run/docker.pid
 dockerd > /var/log/dockerd.log 2>&1 9<&- &
 services+=($!)
 
+# The processes of an earlier start are gone, so its panes would only be empty shells. `factory up` opens new ones (ADR-057).
+if [[ $original == yes ]]; then
+    rm -f "$volume/home/.config/herdr/session.json"
+else
+    echo 'factory-start: this volume does not name this factory, so it is taken for a copy; its panes stay until the owner closes them' >&2
+fi
 cd "$volume/work"
 "${as_user[@]}" herdr server > /var/log/herdr-server.log 2>&1 9<&- &
 herdr=$!
@@ -75,19 +81,6 @@ for ((i = 0; i < 100; i++)); do
     sleep 0.1
 done
 ((i < 100)) || fail 'the Herdr server did not start'
-# Without it Herdr reports no session for an OMP lane, and the factory cannot tell its lanes apart. Every start repeats
-# it, because the file is on the volume and has to match this image's Herdr. Claude Code lanes report their own.
-# Herdr refuses while OMP's folder is missing, as in a new factory, and would write through a link. What a lane left
-# there must not keep the owner out, so a failure only warns; `factory-sandbox` shows it.
-timeout 10 "${as_user[@]}" bash -c 'umask 077 && mkdir -p ~/.omp/agent/extensions \
-    && rm -rf ~/.omp/agent/extensions/herdr-omp-agent-state.ts && herdr integration install omp' > /dev/null \
-    || echo 'factory-start: the Herdr integration for OMP could not be installed, so the factory cannot tell its OMP lanes apart; repair ~/.omp/agent/extensions, then stop the factory and start it' >&2
-if [[ $original == yes ]]; then
-    "${as_user[@]}" HERDR_ENV=1 PYTHONPATH=/usr/local/lib/factory-start \
-        python3 -B /usr/local/lib/factory-start/close_panes.py || fail 'a pane of an earlier start could not be closed'
-else
-    echo 'factory-start: this volume does not name this factory, so it is taken for a copy; its panes stay until the owner closes them' >&2
-fi
 
 install -d -m 700 "$volume/ssh"
 [[ -f $volume/ssh/ssh_host_ed25519_key ]] || ssh-keygen -q -t ed25519 -N '' -f "$volume/ssh/ssh_host_ed25519_key"

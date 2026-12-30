@@ -31,7 +31,7 @@ import uuid
 
 from sandboxlib import github, logins, project, toolchain, waiting
 from sandboxlib.host import (
-    ATTEMPTS, INTERRUPTIONS, LABEL, SOURCE, Interrupted, Refused, alone, ask, container_of, containers, factory_of,
+    ATTEMPTS, INTERRUPTIONS, LABEL, SOURCE, Interrupted, Refused, alone, ask, container_of, containers, factory_of, goes_on,
     ignoring, in_factory, interrupted, port_of, run, state_folder,
 )
 from sandboxlib.ssh import reach
@@ -124,12 +124,8 @@ def telemetry(name, replace=False):
 def build_context():
     """What the image is built from, as a tar, and its digest. Nothing else of the checkout reaches Docker."""
     files = {'Dockerfile': SOURCE / 'sandbox/Dockerfile'}
-    files |= {f'sandbox/{name}': SOURCE / 'sandbox' / name for name in ('factory-start', 'close_panes.py', 'factory')}
+    files |= {f'sandbox/{name}': SOURCE / 'sandbox' / name for name in ('factory-start', 'factory')}
     files |= {str(path.relative_to(SOURCE)): path for path in sorted((SOURCE / 'factory').rglob('*')) if path.suffix in ('.py', '.md')}
-    # Only the runtime adapters of factorylib, so that no lane gets a command that closes panes (ADR-042).
-    library = SOURCE / 'bin/factorylib'
-    sources = [library / '__init__.py', library / 'core.py', *sorted((library / 'runtime').glob('*.py'))]
-    files |= {f'factorylib/{path.relative_to(library)}': path for path in sources}
     data = io.BytesIO()
     with tarfile.open(fileobj=data, mode='w') as archive:
         for name, path in files.items():
@@ -369,14 +365,15 @@ def started(name):
         logins.resume(name)
     except Refused as reason:
         raise Refused(f'{name} runs, but OMP cannot work in it: {reason}') from None
-    return f'{name} runs. Open it with `factory-sandbox attach {name}`'
+    said = goes_on(container_of(name)['Id'])
+    return f'{said}\n{name} runs. Open it with `factory-sandbox attach {name}`'.strip()
 
 
 def stop(name):
     with alone():
         run('docker', 'stop', '--time', '30', container_of(name)['Id'])
     logins.pause(name)
-    return f'{name} is stopped. Its data stays. After a start, `factory run TICKET` goes on with a ticket'
+    return f'{name} is stopped. Its data stays. The tickets that it worked on go on after a start'
 
 
 def login(name, only):

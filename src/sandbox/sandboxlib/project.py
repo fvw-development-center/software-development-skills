@@ -9,7 +9,7 @@ import tempfile
 from types import SimpleNamespace
 
 from . import checkout, toolchain
-from .host import Refused, factory_of, ignoring, run, state_folder
+from .host import Refused, factory_of, goes_on, ignoring, run, state_folder
 
 NAMES = 20
 WORK, LOCK = '/factory/work', '/factory/home/.bring.lock'
@@ -267,4 +267,4 @@ def _move(name, project):
             _inside(container, DISCARD, project.folder)
     settings = [] if 'factory.json' in project.files else [
         f'it has no factory.json on {project.branch}, which the factory needs before it builds a ticket (handbook/factory-json.md)']
-    return '\n'.join([f'{project.folder} is in {name}, at {WORK}/{project.folder}', *remote, *settings])
+    return '\n'.join([f'{project.folder} is in {name}, at {WORK}/{project.folder}', *remote, *settings, *filter(None, [goes_on(container)])])

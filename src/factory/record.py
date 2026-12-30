@@ -1,4 +1,5 @@
-"""What a run keeps: state.json, log.jsonl, findings.json, owner.json, said.jsonl and report.md. Nothing else outlives it."""
+"""What a run keeps: state.json, log.jsonl with progress.txt for people, findings.json, owner.json, said.jsonl and report.md.
+Nothing else outlives it."""
 from datetime import datetime, timezone
 import fcntl
 import json
@@ -7,6 +8,9 @@ from pathlib import Path
 import threading
 import time
 import uuid
+
+
+GOING = 'going'     # there while a program works on the run, and still there if the program was cut off
 
 
 class Waiting(Exception):
@@ -25,6 +29,14 @@ class Trouble(Exception):
 
 def now():
     return datetime.now(timezone.utc).isoformat(timespec='seconds')
+
+
+def in_words(line):
+    """A line of the log for somebody who watches."""
+    more = [f'{name.replace("_", " ")} {value if isinstance(value, (str, int, float)) else json.dumps(value, ensure_ascii=False)}'
+            for name, value in line.items() if name not in ('at', 'minute', 'step') and value not in (None, '', [], {})]
+    told = f'{line["at"][11:16]}  {line["minute"]:>5} min  {line["step"]}' + ''.join(f'\n{"":18}{one}' for one in more)
+    return ''.join(one for one in told if one.isprintable() or one == '\n')
 
 
 def first_word(text):
@@ -120,7 +132,10 @@ class Record:
         with self.lock:
             line = {'at': now(), 'minute': round(self.minutes(), 1), 'step': step, **more}
             self._append('log.jsonl', line)
-            print(json.dumps(line, ensure_ascii=False)[:400], flush=True)
+            told = in_words(line)
+            with (self.folder / 'progress.txt').open('a') as file:
+                file.write(told + '\n')
+            print(told, flush=True)
 
     def lines(self, name='log.jsonl'):
         path, lines = self.folder / name, []
@@ -130,6 +145,16 @@ class Record:
             except ValueError:  # Cut off when the machine stopped.
                 continue
         return lines
+
+    def missing(self, count):
+        """How many reports about the agents did not reach Langfuse."""
+        if count:
+            self.state['missing'] = self.state.get('missing', 0) + count
+            self.log('some of what the agents did is missing in Langfuse', reports=count)
+            if self.state.get('ended'):
+                with (self.folder / 'report.md').open('a') as file:
+                    file.write(f'\nLangfuse does not show all that the agents did: {self.state["missing"]} of their reports '
+                               'did not arrive there.\n')
 
     def said(self):
         return self.lines('said.jsonl')
