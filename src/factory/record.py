@@ -99,7 +99,7 @@ class Record:
             return 'waits for you', self.state['waiting']['question']
         if any(ends(given['answer']) for given in self.owner['answers'].values()):
             return 'stopped', None
-        return ('finished' if 'finished' in self.state['done'] else 'stands still'), None
+        return ('finished' if self.state.get('ended') else 'stands still'), None
 
     def end(self):
         if self.since:

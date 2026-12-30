@@ -60,7 +60,7 @@ mv -T "$new" {CLAUDE}/claude.token
 '''
 # The factory's own program reads a project's settings. One that they stop prints null.
 MAPS = '''for project in /factory/work/*/; do
-    if [ -f "$project/factory.json" ]; then factory models "$project" || echo null; fi
+    if [ -d "$project/.git" ]; then factory models "$project" || echo null; fi
 done
 '''
 
@@ -133,7 +133,7 @@ def _configure(container, token):
 
 def _shipped():
     """The models of the factory's own seats, for one that has no project yet."""
-    models = json.loads(run(sys.executable, SOURCE / 'factory', 'models', SOURCE))
+    models = json.loads(run(sys.executable, SOURCE / 'factory', 'models'))
     return [model for model in models if MODEL.fullmatch(model)]
 
 
@@ -229,7 +229,10 @@ def login(name, only=None):
     if agents:
         raise Refused(f'{name} has {len(agents)} agents open, which would go on with the login they started with. Close them, or '
                       'stop the factory and start it')
-    working = [one['ticket'] for one in runs(container) if one['stands'] == 'works']
+    try:
+        working = [one['ticket'] for one in runs(container) if one['stands'] == 'works']
+    except (Refused, ValueError, KeyError, TypeError):
+        working = []  # One with the first factory, whose agents all have a pane.
     if working:
         raise Refused(f'{name} works on {", ".join(working)}; wait until it has ended, or stop the factory and start it')
     does = {'omp': _omp, 'claude': _claude}

@@ -19,8 +19,8 @@ In the first factory every agent runs as the same user. An agent that writes cod
 ## Decision
 
 1. **The program is part of the container's image.** The project holds only its `factory.json`. `factory-sandbox update NAME` moves a stopped factory to this checkout's image: a new container with the same data, port and limits. The old container is kept until the new one is ready, and comes back if that fails.
-2. **The agents that write, and the project's own commands, run as the user `builder`.** The program, its records and the logins belong to `factory`, and `builder` cannot open that home. Each ticket works in copies under `/factory/copies`, which belong to `builder`.
-3. **`builder` has a model login of its own through the gateway**, limited like the factory's. It has none for GitHub, and none for Claude Code. So a seat that writes runs on OMP.
+2. **The agents that write, and the project's own commands, run as the user `builder`.** The records and the logins belong to `factory`, and `builder` cannot open that home. It can read the program, and not change it. Each ticket works in copies under `/factory/copies`, which belong to `builder`.
+3. **`builder` gets the factory's model login for the gateway**, which opens only the models that you allowed, and which `factory-sandbox login` replaces for both. It gets none for GitHub and none for Claude Code. So a seat that writes runs on OMP.
 4. **`bring` copies the Git history, and nothing of an installed factory.** It no longer looks for unfinished work: the new program starts every ticket from a commit and keeps its records in the container. It no longer installs dependencies either, because each ticket's copy does that itself with `commands.setup`.
 
 ## Alternatives

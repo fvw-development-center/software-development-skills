@@ -3,6 +3,7 @@
 Both are read from the commit a ticket starts from and kept with the run, so a ticket cannot change the checks it is
 held to, and a later change of the project does not reach a run that is under way."""
 from dataclasses import asdict, dataclass, field, fields
+import contextlib
 import json
 import os
 from pathlib import Path
@@ -65,6 +66,7 @@ class Settings:
     limits: dict = field(default_factory=dict)
 
     def __post_init__(self):
+        self.docs, self.tickets = f'{self.docs.rstrip("/")}/', f'{self.tickets.rstrip("/")}/'
         self.proof_table = self.proof_table or self.docs + 'architecture/proof.md'
         self.index = self.index or self.docs + 'README.md'
         self.overview = self.overview or self.docs + 'architecture/overview.md'
@@ -147,9 +149,13 @@ class Home:
     def folder(self, project, ticket):
         return self.state / Path(project).name / ticket.lower()
 
-    def jobs(self):
-        """Every run of this machine that has started: its folder and its job."""
-        return [(path.parent, Job.load(path)) for path in sorted(self.state.glob('*/*/job.json'))]
+    def runs(self):
+        """Every run of this machine: its folder, and which ticket of which project it is. It has a title once it is ready."""
+        for owner in sorted(self.state.glob('*/*/project')):
+            folder, title = owner.parent, ''
+            with contextlib.suppress(OSError, ValueError, KeyError):
+                title = json.loads((folder / 'job.json').read_text())['title']
+            yield folder, {'project': owner.read_text(), 'ticket': folder.name.upper(), 'title': title}
 
 
 def git(project, *command):
@@ -160,10 +166,29 @@ def git(project, *command):
     return done.stdout
 
 
-def omp_models(folder):
-    """The models that a project's seats use through OMP: those of its factory.json, or the factory's own without one."""
-    path = Path(folder) / FILE
-    seats = Settings.read(path.read_text()).seats if path.is_file() else SEATS
+def newest(project):
+    """The commit that a ticket would start from now, its branch, and the text of its factory.json, if it has one."""
+    here = project / FILE  # This checkout only names the branch, unless it has no such file yet.
+    if here.is_file():
+        base = Settings.read(here.read_text()).base
+    else:
+        head = subprocess.run(['git', '-C', str(project), 'symbolic-ref', '--short', 'refs/remotes/origin/HEAD'],
+                              text=True, capture_output=True).stdout.strip()
+        base = head.removeprefix('origin/') or 'main'
+    if 'origin' in git(project, 'remote').split():
+        git(project, 'fetch', '-q', 'origin', f'+refs/heads/{base}:refs/remotes/origin/{base}')
+    known = git(project, 'for-each-ref', '--format=%(refname)', f'refs/remotes/origin/{base}', f'refs/heads/{base}').split()
+    if not known:
+        raise Trouble(f'{project} has no branch {base}')
+    start = git(project, 'rev-parse', next((ref for ref in known if 'remotes' in ref), known[0])).strip()
+    held = git(project, 'ls-tree', '--name-only', start, '--', FILE).strip()
+    return start, base, git(project, 'show', f'{start}:{FILE}') if held else None
+
+
+def omp_models(folder=None):
+    """The models that a project's next ticket uses through OMP, or without a project or a factory.json the factory's own."""
+    text = newest(Path(folder))[2] if folder else None
+    seats = Settings.read(text).seats if text else SEATS
     return sorted({seat['model'] for seat in seats.values() if seat['harness'] == 'omp'})
 
 
@@ -188,20 +213,12 @@ def open_job(home, project, ticket, start=True):
 
 
 def new_job(home, project, ticket):
-    # A project says in its own factory.json which branch its tickets start from; the checkout's copy only names it.
     if not re.fullmatch(r'[\w./+@:-]+', str(project)):
         raise Trouble(f'{str(project)!r} has a character that shell commands would take apart; move the project')
-    here = project / FILE
-    if not here.is_file():
-        raise Trouble(f'{project} has no {FILE}')
-    base = Settings.read(here.read_text()).base
-    if 'origin' in git(project, 'remote').split():
-        git(project, 'fetch', '-q', 'origin', f'+refs/heads/{base}:refs/remotes/origin/{base}')
-    known = git(project, 'for-each-ref', '--format=%(refname)', f'refs/remotes/origin/{base}', f'refs/heads/{base}').split()
-    if not known:
-        raise Trouble(f'{project} has no branch {base}')
-    start = git(project, 'rev-parse', next((ref for ref in known if 'remotes' in ref), known[0])).strip()
-    settings = Settings.read(git(project, 'show', f'{start}:{FILE}'))
+    start, base, text = newest(project)
+    if not text:
+        raise Trouble(f'{base} of {project} has no {FILE}')
+    settings = Settings.read(text)
     notes = [path for path in git(project, 'ls-tree', '-r', '--name-only', start, '--', settings.tickets).splitlines()
              if re.fullmatch(rf'{re.escape(ticket)}(-.*)?\.md', Path(path).name, re.I)]
     if len(notes) != 1:
@@ -211,7 +228,7 @@ def new_job(home, project, ticket):
     status = head and re.search(r'^status:[ \t]*[\'"]?([A-Za-z ]+?)[\'"]?[ \t]*$', head[1], re.M)
     if status and status[1] not in STARTS:
         raise Trouble(f'{ticket} is {status[1]} on {base}; a ticket is built when it is {" or ".join(STARTS)}')
-    heading = re.search(r'^#\s+(.+)$', note, re.M)
+    heading = re.search(r'^(?:#\s+|Title:\s*)(\S.*)$', note, re.M)
     title = re.sub(rf'^{re.escape(ticket)}\W*', '', heading[1].strip(), flags=re.I) if heading else ''
     work = home.copies / project.name / ticket.lower()
     return Job(ticket, title or ticket, notes[0], start, f'factory/{ticket.lower()}', str(project), str(work), settings)

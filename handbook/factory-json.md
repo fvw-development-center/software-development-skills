@@ -28,15 +28,15 @@ This is the file of a TypeScript service whose documents are in an Obsidian vaul
 }
 ```
 
-A missing or unknown setting is named when a run starts. `factory ready TICKET` then tries every command on the starting commit, without any model.
+A missing or unknown setting is named when a run starts. `factory ready TICKET` then tries every command on the starting commit, without any model. It can try `one_test` only if the project has a test already, and `mutation` only if it has product code.
 
 ## What has to be there
 
 | Setting | Means |
 |---|---|
-| `docs` | the folder of the technical documents. A design may change only this folder |
+| `docs` | the folder of the technical documents, from the project's root. A design may change only this folder |
 | `tickets` | the folder of the ticket notes |
-| `product` | folders of the product's own code. The planted bugs go there |
+| `product` | folders of the product's own code. The planted bugs go there. Paths are compared by their beginning, so end each folder with a slash |
 | `test_support` | folders of everything that belongs to the tests |
 | `test_file` | a pattern that finds test files by their path |
 | `new_test` | the pattern for the whole path of a test that a reviewer sends as proof |
@@ -91,7 +91,7 @@ The orchestrator needs `claude`, and the architect and the builder need `omp`. A
 
 One Markdown file in `tickets`, named like `SHOP-T-001.md` or `SHOP-T-001-retry-payments.md`:
 
-- the title as its first heading;
+- its title, as the first heading or after `Title:`;
 - its acceptance scenarios, each starting with `Scenario: ` and a title of its own;
 - if it has a `status` in its frontmatter, `Ready` or `In Progress`.
 

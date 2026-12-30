@@ -86,6 +86,12 @@ class Ticket:
         return done.stdout
 
     def run(self):
+        """The whole ticket. A finished one publishes what the owner allowed since."""
+        self.record.state['ended'] = False
+        self.work()
+        self.record.state['ended'] = True
+
+    def work(self):
         once, start, readers = self.record.once, self.job.start, self.c.readers
         once('ready', self.ready)
         self.reading.show(start)

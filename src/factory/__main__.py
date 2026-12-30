@@ -7,7 +7,7 @@
   factory answer TICKET TEXT       the owner's answer to a question that waits; then run again
   factory allow TICKET WHAT...     what may be published: pull_request, issues; also while the run goes on
   factory list                     every run of this machine and how it stands, one JSON object on each line
-  factory models [FOLDER]          the models that a project uses through OMP, as JSON
+  factory models [FOLDER]          the models that a project uses through OMP, or the factory by itself, as JSON
 
 Run it in the project's checkout. It ends with 0 when the ticket is ready, 1 when something outside the ticket broke (run
 it again), 2 when it was called wrongly, 3 when it waits for the owner and 4 when the owner stopped it."""
@@ -28,9 +28,9 @@ PUBLISHED = {'pull_request', 'issues'}
 
 
 def listed(home):
-    for folder, job in home.jobs():
+    for folder, about in home.runs():
         stands, question = Record(folder).stands()
-        yield {'project': job.project, 'ticket': job.ticket, 'title': job.title, 'stands': stands, 'question': question}
+        yield {**about, 'stands': stands, 'question': question}
 
 
 def main(argv, project='.'):
@@ -40,7 +40,7 @@ def main(argv, project='.'):
         return 0
     if argv[:1] == ['models'] and len(argv) < 3:
         try:
-            print(json.dumps(omp_models(argv[1] if len(argv) > 1 else project)))
+            print(json.dumps(omp_models(*argv[1:])))
         except Trouble as why:
             print(f'factory: {why}', file=sys.stderr)
             return 1

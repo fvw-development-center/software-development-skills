@@ -1,9 +1,11 @@
 """A ticket from start to end, with stand-ins for the agents."""
 from contextlib import nullcontext
+import json
 import unittest
 
 from factory.__main__ import main
 from factory.record import Stopped, Trouble, Waiting
+from factory.settings import Home, omp_models, open_job
 from support.ticket_play import GOOD, MINUS, NOTE, Play, sh
 
 
@@ -224,6 +226,31 @@ class HelpTest(Play):
         self.assertEqual(main(['run', 'toy-t-001'], self.project), 4)
         self.assertEqual(main(['run', 'toy-t-009'], self.project), 1)
         self.assertEqual(main(['allow', 'toy-t-001', 'merge'], self.project), 2)
+
+    def listed(self):
+        self.assertEqual(main(['list'], self.project), 0)
+        return json.loads(self.print.call_args.args[0])
+
+    def test_a_ticket_is_finished_only_with_its_report_and_shown_before_it_is_ready(self):
+        self.says.update({'report': 'no JSON', 'report-again': 'no JSON'})
+        ticket = self.ticket()
+        self.assertEqual((self.listed()['stands'], self.listed()['title']), ('works', ''))
+        ticket.record.end()
+        self.assertEqual(main(['run', 'toy-t-001'], self.project), 1)
+        self.assertEqual((self.listed()['stands'], self.listed()['title']), ('stands still', 'Halve numbers'))
+        self.says.clear()
+        self.assertEqual(main(['run', 'toy-t-001'], self.project), 0)
+        self.assertEqual(self.listed()['stands'], 'finished')
+
+    def test_the_settings_are_those_of_the_main_branch_and_not_of_the_checkout(self):
+        self.commit()
+        self.settings['seats']['builder'] = {'harness': 'omp', 'model': 'openai-codex/new', 'effort': 'high'}
+        self.settings.update(docs='docs', tickets='tickets')  # Without the slash.
+        self.commit()
+        sh('git checkout -q -b old HEAD~1 && git rm -q factory.json && git commit -qm x', self.project)
+        self.assertIn('openai-codex/new', omp_models(self.project))
+        job = open_job(Home.here(), self.project, 'TOY-T-001')
+        self.assertEqual((job.settings.docs, job.file), ('docs/', 'tickets/TOY-T-001-halve.md'))
 
     def test_a_ticket_without_a_run_has_no_status_and_gets_none(self):
         self.commit()

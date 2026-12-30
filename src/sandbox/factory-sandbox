@@ -75,6 +75,7 @@ mv -T "$new" {FOLDER}/telemetry.env
 RUNTIME = 'sysbox-runc'
 # The image's label carries the digest of what it was built from, and an image FROM it inherits the label.
 IMAGE = 'software-factory-sandbox'
+EARLIER = '-before-update'
 # The name is also the container's host name in its network, where Langfuse's web service looks for its own databases.
 NAME = re.compile(r'(?!(langfuse.*|software-factory-langfuse.*|clickhouse|minio|redis|postgres|localhost)$)[a-z][a-z0-9-]{0,30}')
 PORTS = range(14200, 14300)
@@ -297,9 +298,19 @@ def create_for(name, path, own_image, memory, cpus):
         raise Refused(f'{reason}. {name} runs. If the project is not in it, use {again}') from None
 
 
+def mend(name):
+    """Of the two containers of an update only one stays: the new one, or else the earlier one. Both have the same data. An
+    update that was killed can have left both, or only the earlier one under its other name."""
+    earlier, left = f'{name}{EARLIER}', containers()
+    if earlier in left and left[earlier]['Config']['Labels'][LABEL] == left.get(name, left[earlier])['Config']['Labels'][LABEL]:
+        run('docker', *(('rm', earlier) if name in left else ('rename', earlier, name)))
+
+
 def update(name, own_image=None, path=None):
     """A stopped factory gets a new container from this checkout's image. Its data, its port and its limits stay, and the
     earlier container goes only once the new one is ready."""
+    with alone():
+        mend(name)
     found = container_of(name)
     if not (own_image or path) and found['Config']['Image'].partition(':')[0] != IMAGE:
         raise Refused(f'{name} has an image of its project; give the project with --project, or its new image with --image')
@@ -307,28 +318,28 @@ def update(name, own_image=None, path=None):
         tag = extended(own_image)
     else:
         tag = project_image(project.inspect(path))[0] if path else image()
-    earlier = f'{name}-before-update'
     with alone():
         found = container_of(name)
         if found['State']['Running']:
             raise Refused(f'{name} runs. Once its work has ended, use `factory-sandbox stop {name}` and repeat this')
         factory, = [item.partition('=')[2] for item in found['Config']['Env'] if item.startswith('FACTORY_ID=')]
         limits = found['HostConfig']
-        run('docker', 'rename', found['Id'], earlier)
         try:
+            run('docker', 'rename', found['Id'], f'{name}{EARLIER}')
             launch(name, factory, tag, port_of(found), limits['Memory'], limits['NanoCpus'] / 1e9)
         except BaseException:
             with ignoring():
-                if name in containers():
+                if containers().get(name, found)['Id'] != found['Id']:
                     run('docker', 'rm', '--force', name)
-                run('docker', 'rename', earlier, name)
+                mend(name)
             raise
-        run('docker', 'rm', earlier)
+        mend(name)
     return started(name)
 
 
 def start(name):
     with alone():
+        mend(name)
         container = container_of(name)['Id']
         run('docker', 'start', container)  # Does nothing to one that runs, which may still not be ready.
         ready(name, container)

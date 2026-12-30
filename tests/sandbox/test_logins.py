@@ -19,7 +19,7 @@ SHIPPED = ['openai-codex/gpt-6.2-sol', 'openai-codex/gpt-6.3-astra']  # Those of
 FACTORY = f'''#!{sys.executable}
 import json, os, pathlib, sys
 if sys.argv[1] == 'models':
-    said = (pathlib.Path(sys.argv[2]) / 'factory.json').read_text()
+    said = (pathlib.Path(sys.argv[2]) / '.git/settings').read_text()
     sys.exit('factory.json is wrong') if said == 'wrong' else print(said)
 elif (runs := pathlib.Path(os.environ['HOME'], 'runs')).exists():
     print(runs.read_text())
@@ -173,7 +173,7 @@ class LoginsTest(unittest.TestCase):
         return {client.split('.')[0]: (entry['tokenSha256'], entry['models']) for client, entry in self.host('sandbox-clients.json').items()}
 
     def map(self, *names, project='shop'):
-        settings = self.home('one', f'../work/{project}/factory.json')
+        settings = self.home('one', f'../work/{project}/.git/settings')
         settings.parent.mkdir(parents=True, exist_ok=True)
         settings.write_text(json.dumps(names) if names else 'wrong')
 
@@ -361,8 +361,9 @@ class LoginsTest(unittest.TestCase):
         run = dict(project='/factory/work/shop', ticket='DEM-T-001', title='', question=None)
         self.home('one', 'runs').write_text(json.dumps({**run, 'stands': 'works'}))
         self.sandbox('login', 'one', 'omp', fails='one works on DEM-T-001')
-        self.home('one', 'runs').write_text(json.dumps({**run, 'stands': 'waits for you'}))
-        self.sandbox('login', 'one', 'omp')
+        for others in (json.dumps({**run, 'stands': 'waits for you'}), 'the first factory has no such list'):
+            self.home('one', 'runs').write_text(others)
+            self.sandbox('login', 'one', 'omp')
 
     def test_a_map_cannot_ask_for_a_whole_provider_or_write_on_the_terminal(self):
         self.sandbox('models', 'one', fails='no project of one')
