@@ -14,6 +14,7 @@ from .record import Trouble, alone
 
 GOOD = {'pass', 'skipping', 'success', 'skipped', 'neutral'}  # what GitHub calls a check or a workflow run that is in order
 PATIENCE = 600  # seconds in which GitHub has to know about a push, to start the checks, and to run a failed one again
+LONG = 3600  # seconds after which a merge that GitHub accepted should have happened
 CALM = 120  # seconds for which all has to stay green where no workflow run says whether more checks are to come
 
 
@@ -82,17 +83,19 @@ class Landing:
             'yes': 'it is merged', 'no': 'the pull request stays open, and the factory may not merge it any more'})[0] == 'yes'
 
     def _wanted(self):
-        """Whoever allowed the merge did not know yet what a last reader or a proof would say. A yes is for these faults only."""
+        """Whoever allowed the merge did not know yet what a last reader or a proof would say. A yes is for these faults
+        and this text of the ticket only."""
         faults = [f'Not met, says the last reader: {name}' for name in self.record.unmet()] + [
             f'Proven, and put off: {f["title"]} ({f.get("reason")})' for f in self.record.put_off() if f.get('blocks') and f.get('holds')]
-        told = '\n- '.join(faults)
+        told, exactly = '\n- '.join(faults), json.dumps([
+            faults, [f['id'] for f in self.record.put_off()], self.ticket.checks.wording(self.job.start).split()])
         return not faults or self._consent(
-            f'with-faults-{hashlib.sha256(told.encode()).hexdigest()[:12]}', f'{self.job.ticket} may be merged, but it has faults '
+            f'with-faults-{hashlib.sha256(exactly.encode()).hexdigest()[:12]}', f'{self.job.ticket} may be merged, but it has faults '
             f'that you should know first:\n- {told}\nShould it be merged as it is?')
 
     def _try(self, head, pause=30):
         """Merges it as soon as that is right. Returns what has to be done first, or None if there is nothing more to do."""
-        state, began, silent, green = self.record.state, time.monotonic(), None, None
+        state, began, silent, green, told = self.record.state, time.monotonic(), None, None, False
         if f'pull-request-{head}' not in state['done']:
             self.ticket.publish(head)
         state['waits'] = ['the checks on GitHub']
@@ -121,14 +124,18 @@ class Landing:
                         if about['failed'] and not about['open'] and (late or about['failed'].keys() - self._seen(head)):
                             return {'github': about['failed']}
                         green = (green or now) if self._green(head, about, late) else None
-                        if state.get('asked') == head:  # Where GitHub merges one after the other, this takes a while.
-                            if now - began > 6 * PATIENCE:
+                        if about['open'] and now - began > LONG and not told:
+                            told = True
+                            self.record.log('GitHub is still busy with these checks', checks=about['open'])
+                        commit, when = state.get('asked') or (None, 0)
+                        if commit == head:  # Where GitHub merges one after the other, this takes a while.
+                            if time.time() - when > LONG:
                                 state['asked'] = None
                                 raise Trouble('GitHub took the request to merge an hour ago, but the pull request is still open')
                         elif green is not None and now - green >= (pause if about['runs'] else CALM):
                             run('gh', 'pr', 'merge', state['link'], f'--{self.job.settings.merge}', '--match-head-commit', head,
                                 cwd=self.job.project)
-                            state['asked'] = head
+                            state['asked'] = [head, time.time()]
                             self.record.save()
                             continue
                 time.sleep(pause)
@@ -143,12 +150,12 @@ class Landing:
 
     def _view(self, head):
         """What GitHub shows for the pull request: the checks and workflow runs that have not ended, and those that failed, by
-        their link. Of one that ran several times only the newest counts."""
+        their link. All have to end, and of one that ran several times only the newest result counts."""
         def ask(*command):
             return json.loads(run('gh', *command, cwd=self.job.project))
         link = self.record.state['link']
         about = ask('pr', 'view', link, '--json', 'headRefOid,baseRefName,statusCheckRollup')
-        runs, open_, failed = {}, [], {}
+        every, runs, open_, failed = [], {}, [], {}
         if about['headRefOid'] == head:
             for one in ask('pr', 'checks', link, '--json', 'name,bucket,link') if about['statusCheckRollup'] else ():
                 if one['bucket'] == 'pending':
@@ -156,13 +163,15 @@ class Landing:
                 elif one['bucket'] not in GOOD:
                     failed[one['link'] or one['name']] = one['name']
             if self._workflows():
-                for one in ask('run', 'list', '--commit', head, '--limit', '100', '--json',
-                               'workflowDatabaseId,event,workflowName,status,conclusion,url'):  # The newest comes first.
-                    runs.setdefault((one['workflowDatabaseId'], one['event']), one)
-        for one in runs.values():
+                every = ask('run', 'list', '--commit', head, '--limit', '1000', '--json',
+                            'workflowDatabaseId,event,workflowName,status,conclusion,url')
+        for one in every:  # The newest comes first.
+            runs.setdefault((one['workflowDatabaseId'], one['event']), one)
             if one['status'] != 'completed':
                 open_.append(one['workflowName'])
-            elif one['conclusion'] not in GOOD and not any(link.startswith(f'{one["url"]}/') for link in failed):
+        for one in runs.values():
+            if one['status'] == 'completed' and one['conclusion'] not in GOOD and not any(
+                    link.startswith(f'{one["url"]}/') for link in failed):
                 failed[one['url']] = one['workflowName']  # Such as one that could not start.
         return {'head': about['headRefOid'], 'base': about['baseRefName'], 'runs': len(runs), 'open': open_, 'failed': failed}
 
@@ -219,5 +228,8 @@ class Landing:
 
     def _again(self, failed):
         for number in sorted({found[1] for link in failed if (found := re.search(r'/actions/runs/(\d+)', link))}):
-            run('gh', 'run', 'rerun', number, '--failed', cwd=self.job.project)
+            try:
+                run('gh', 'run', 'rerun', number, '--failed', cwd=self.job.project)
+            except Trouble as why:  # Then the same failure comes up again in a while.
+                self.record.log('GitHub does not run it again', why=str(why))
         return True

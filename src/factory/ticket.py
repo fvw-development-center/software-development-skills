@@ -270,20 +270,20 @@ class Ticket:
 
     def publish(self, head):
         """What the owner allows is looked up each time, because they can take it back meanwhile."""
-        allowed, once, later, link = self.record.allowed, self.record.once, self.record.put_off(), None
-        if self.record.state.get('link') and fate(self.record.folder, self.job.project) == 'gone':
-            self.record.log('NOT PUBLISHED, because the pull request was closed', head=head, link=self.record.state['link'])
-            return
-        if 'pull_request' in allowed():
-            link = once(f'pull-request-{head}', lambda: pull_request(self.place, self.job, head, summary(self.job, self.record)))
-            self.record.state['link'] = link
+        state, allowed, once, later = self.record.state, self.record.allowed, self.record.once, self.record.put_off()
+        became, said = fate(self.record.folder, self.job.project) if state.get('link') else 'open', 'READY, NOT PUBLISHED'
+        if became != 'open':  # Somebody merged or closed it, so nothing is added to it and no other one is opened.
+            said = f'NOT PUBLISHED AGAIN, the pull request was {"merged" if became == "merged" else "closed"}'
+        elif 'pull_request' in allowed():
+            state['link'] = once(f'pull-request-{head}', lambda: pull_request(self.place, self.job, head, summary(self.job, self.record)))
             self.record.save()  # Other tickets read it there.
+            said = 'PUBLISHED'
         for f in later:
             if 'issues' in allowed():
-                made = once(f'issue-{f["id"]}', lambda: issue(self.job, f, link, self.record.state['run']))
+                made = once(f'issue-{f["id"]}', lambda: issue(self.job, f, state.get('link'), state['run']))
                 self.record.finding({'id': f['id'], 'issue': made})
-        self.record.log('PUBLISHED' if link else 'READY, NOT PUBLISHED', head=head, link=link,
-                        issues_not_filed=sum(f'issue-{f["id"]}' not in self.record.state['done'] for f in later))
+        self.record.log(said, head=head, link=state.get('link'),
+                        issues_not_filed=sum(f'issue-{f["id"]}' not in state['done'] for f in later))
         self.place.run(f'rm -rf {self.job.work}/tmp', '/')
         shutil.rmtree(self.reading.folder, ignore_errors=True)
 
@@ -295,7 +295,7 @@ class Ticket:
                 'decided_for_the_owner': len(state.get('decided', [])), 'waiting': state.get('waiting'),
                 'waits_for': state.get('waits', []), 'findings': kinds,
                 'planted_bugs_noticed': state.get('score'), 'tokens': self.record.tokens(),
-                'allowed': self.record.owner['allowed'], 'missing_in_langfuse': state.get('missing', 0), 'last': lines[-1] if lines else None}
+                'allowed': self.record.allowed(), 'missing_in_langfuse': state.get('missing', 0), 'last': lines[-1] if lines else None}
 
 
 NOTHING = 'Nothing is committed since the design.'

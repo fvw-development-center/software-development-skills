@@ -40,8 +40,8 @@ class LandingTest(Play):
         super().setUp()
         self.state, self.checks, self.asked, self.opened, self.head, self.late = 'OPEN', GREEN, [], [], None, 0
         self.then = []
-        self.looks, self.base = 0, 'main'
-        clock = SimpleNamespace(monotonic=lambda: time.monotonic() + self.late, sleep=self.sleeps)
+        self.looks, self.base, self.takes = 0, 'main', 'MERGED'
+        clock = SimpleNamespace(monotonic=lambda: time.monotonic() + self.late, time=lambda: time.time() + self.late, sleep=self.sleeps)
         for module, name, stand_in in ((landing, 'run', self.gh), (others, 'run', self.gh), (landing, 'time', clock)):
             patch = mock.patch.object(module, name, stand_in)
             patch.start()
@@ -71,7 +71,7 @@ class LandingTest(Play):
             return json.dumps(self.checks[{'checks': 'checks', 'list': 'runs'}[command[2]]])
         self.asked.append(command[1:])
         if command[1:3] == ('pr', 'merge'):
-            self.state = 'MERGED'
+            self.state = self.takes
         return 'E: port is taken' if command[1:3] == ('run', 'view') else ''
 
     def workflow(self):
@@ -213,7 +213,8 @@ class LandingTest(Play):
     def test_it_waits_until_all_checks_are_there(self):
         self.workflow()
         head = lambda: self.merges() == [] or self.fail('merged too early')
-        for before in (ELSEWHERE, {**GREEN, 'runs': GOING['runs']}):  # Between two jobs of a workflow all that shows is green.
+        for before in (ELSEWHERE, {**GREEN, 'runs': GOING['runs']},  # Between two jobs of a workflow all that shows is green.
+                       {**GREEN, 'runs': [*GREEN['runs'], *GOING['runs']]}):  # The older of two runs goes on.
             self.checks, self.then = before, [head] * 5 + [self.shows(GREEN)]
             with self.subTest(before['runs']):
                 self.assertEqual(self.lands().record.stands()[0], 'merged')
@@ -270,6 +271,45 @@ class LandingTest(Play):
                         self.lands()
                 self.again()
 
+    def test_a_yes_does_not_count_for_another_text_of_the_ticket(self):
+        self.lands_with_a_fault()
+        self.answer('yes')
+        self.checks, note = NONE, self.project / 'tickets/TOY-T-001-halve.md'
+
+        def rewrites():
+            note.write_text(note.read_text().replace('Then 4', 'Then 5'))
+            self.commit()
+        self.then = [rewrites]
+        with self.assertRaisesRegex(Waiting, 'has changed on'):
+            self.play()
+        self.answer('yes')
+        self.says['after-1-review-1-c'] = {**self.says['last-reader-1-c']}
+        self.decides('after-1-review-1-checker', ('after-1-review-1-c-F1', 'later', 'rare'))
+        with self.assertRaisesRegex(Waiting, 'Not met, says the last reader'):
+            self.play()
+        self.assertEqual(self.merges(), [])
+
+    def test_a_merge_that_github_accepted_has_an_hour_from_then_on(self):
+        self.workflow()
+        self.checks, self.then = GOING, [lambda: setattr(self, 'late', 9000), self.shows(GREEN)]
+        with mock.patch.object(self, 'takes', 'OPEN'), self.assertRaisesRegex(Trouble, 'an hour ago'):
+            self.lands()
+        self.assertGreater(self.late, 9000 + landing.LONG)
+        self.assertEqual(self.play().record.stands()[0], 'merged')  # Another start asks again.
+
+    def test_what_was_merged_by_hand_is_not_published_again(self):
+        self.checks = red()
+        self.way('after-1', 'correct', 'use a free port')
+        self.do('after-1.1', {'src/half.py': GOOD.replace('return 0', 'return n')})
+        ask = self.agent
+
+        def merges(message, place):
+            self.state = 'MERGED' if message.step == 'after-1.1' else self.state
+            return ask(message, place)
+        with mock.patch.dict(HARNESSES, claude=merges):
+            ticket = self.lands()
+        self.assertEqual((len(self.opened), self.merges(), ticket.record.stands()[0]), (1, [], 'merged'))
+
     def test_a_closed_pull_request_is_not_opened_again(self):
         self.checks = red()
         self.way('after-1', 'correct', 'use a free port')
@@ -282,7 +322,7 @@ class LandingTest(Play):
         with mock.patch.dict(HARNESSES, claude=closes):
             ticket = self.lands()
         self.assertEqual((len(self.opened), self.merges()), (1, []))
-        self.assertIn('NOT PUBLISHED, because the pull request was closed', [one['step'] for one in ticket.record.lines()])
+        self.assertIn('NOT PUBLISHED AGAIN, the pull request was closed', [one['step'] for one in ticket.record.lines()])
 
     def test_a_pull_request_into_another_branch_is_not_merged(self):
         self.base = 'elsewhere'
