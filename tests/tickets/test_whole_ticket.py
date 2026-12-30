@@ -249,6 +249,8 @@ class HelpTest(Play):
         self.commit()
         sh('git checkout -q -b old HEAD~1 && git rm -q factory.json && git commit -qm x', self.project)
         self.assertIn('openai-codex/new', omp_models(self.project))
+        (self.project / 'factory.json').write_text('{"base": "main", "seat": "a setting that is corrected on main"}')
+        self.assertIn('openai-codex/new', omp_models(self.project))
         job = open_job(Home.here(), self.project, 'TOY-T-001')
         self.assertEqual((job.settings.docs, job.file), ('docs/', 'tickets/TOY-T-001-halve.md'))
 

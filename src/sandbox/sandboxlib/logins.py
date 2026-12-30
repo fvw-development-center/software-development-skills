@@ -230,9 +230,10 @@ def login(name, only=None):
         raise Refused(f'{name} has {len(agents)} agents open, which would go on with the login they started with. Close them, or '
                       'stop the factory and start it')
     try:
-        working = [one['ticket'] for one in runs(container) if one['stands'] == 'works']
-    except (Refused, ValueError, KeyError, TypeError):
-        working = []  # One with the first factory, whose agents all have a pane.
+        # One with the first factory has none, and all its agents have a pane.
+        working = [one['ticket'] for one in runs(container) or () if one['stands'] == 'works']
+    except (ValueError, KeyError, TypeError):
+        raise Refused(f'the factory of {name} does not say which tickets it works on') from None
     if working:
         raise Refused(f'{name} works on {", ".join(working)}; wait until it has ended, or stop the factory and start it')
     does = {'omp': _omp, 'claude': _claude}

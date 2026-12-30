@@ -168,10 +168,10 @@ def git(project, *command):
 
 def newest(project):
     """The commit that a ticket would start from now, its branch, and the text of its factory.json, if it has one."""
-    here = project / FILE  # This checkout only names the branch, unless it has no such file yet.
-    if here.is_file():
-        base = Settings.read(here.read_text()).base
-    else:
+    base = None  # The checkout only names it. What else is wrong in its file may be corrected on GitHub already.
+    with contextlib.suppress(OSError, ValueError, AttributeError):
+        base = json.loads((project / FILE).read_text()).get('base', 'main')
+    if not isinstance(base, str):
         head = subprocess.run(['git', '-C', str(project), 'symbolic-ref', '--short', 'refs/remotes/origin/HEAD'],
                               text=True, capture_output=True).stdout.strip()
         base = head.removeprefix('origin/') or 'main'

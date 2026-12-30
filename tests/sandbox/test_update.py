@@ -48,10 +48,18 @@ class UpdateTest(FactoryLife):
         self.docker(container={'one-before-update': old})  # Between the two containers.
         self.sandbox('start', 'one')
         self.assertEqual(self.docker()['container'].keys(), {'one'})
-        self.sandbox('stop', 'one')
-        self.docker(container={'one': self.docker()['container']['one'], 'one-before-update': {**old, 'id': 'x'}})
-        self.sandbox('update', 'one')
-        self.assertEqual(self.docker()['container'].keys(), {'one'})
+
+    def test_after_a_killed_update_only_a_new_container_that_is_ready_stays(self):
+        self.sandbox('create', 'one')
+        good, starts = self.docker()['container']['one'], ['factory-start: ready id']
+        for new, stays in ((dict(running=True, starts=starts), 'new'), (dict(running=False, starts=['no luck']), 'old'),
+                           (dict(running=False, starts=starts), 'old')):
+            with self.subTest(new):
+                self.docker(container={'one': {**good, **new, 'id': 'new'},
+                                       'one-before-update': {**good, 'id': 'old', 'running': False}})
+                self.sandbox('start', 'one')
+                (name, left), = self.docker()['container'].items()
+                self.assertEqual((name, left['id'], left['running']), ('one', stays, True))
 
 
 if __name__ == '__main__':

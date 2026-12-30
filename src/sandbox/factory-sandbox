@@ -298,12 +298,28 @@ def create_for(name, path, own_image, memory, cpus):
         raise Refused(f'{reason}. {name} runs. If the project is not in it, use {again}') from None
 
 
+def restore(name):
+    """The earlier container of an update comes back, with the same data, and the new one goes."""
+    left = containers()
+    if f'{name}{EARLIER}' in left:
+        if name in left:
+            run('docker', 'rm', '--force', name)
+        run('docker', 'rename', f'{name}{EARLIER}', name)
+
+
 def mend(name):
-    """Of the two containers of an update only one stays: the new one, or else the earlier one. Both have the same data. An
-    update that was killed can have left both, or only the earlier one under its other name."""
-    earlier, left = f'{name}{EARLIER}', containers()
-    if earlier in left and left[earlier]['Config']['Labels'][LABEL] == left.get(name, left[earlier])['Config']['Labels'][LABEL]:
-        run('docker', *(('rm', earlier) if name in left else ('rename', earlier, name)))
+    """An update that was killed left the earlier container under its other name. It comes back, unless the new one runs
+    and is ready."""
+    left = containers()
+    earlier, new = left.get(f'{name}{EARLIER}'), left.get(name)
+    if not earlier or new and new['Config']['Labels'][LABEL] != earlier['Config']['Labels'][LABEL]:
+        return
+    if new and new['State']['Running']:
+        with contextlib.suppress(Refused):
+            ready(name, new['Id'])
+            run('docker', 'rm', earlier['Id'])
+            return
+    restore(name)
 
 
 def update(name, own_image=None, path=None):
@@ -329,11 +345,9 @@ def update(name, own_image=None, path=None):
             launch(name, factory, tag, port_of(found), limits['Memory'], limits['NanoCpus'] / 1e9)
         except BaseException:
             with ignoring():
-                if containers().get(name, found)['Id'] != found['Id']:
-                    run('docker', 'rm', '--force', name)
-                mend(name)
+                restore(name)
             raise
-        mend(name)
+        run('docker', 'rm', f'{name}{EARLIER}')
     return started(name)
 
 

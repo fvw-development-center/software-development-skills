@@ -361,7 +361,9 @@ class LoginsTest(unittest.TestCase):
         run = dict(project='/factory/work/shop', ticket='DEM-T-001', title='', question=None)
         self.home('one', 'runs').write_text(json.dumps({**run, 'stands': 'works'}))
         self.sandbox('login', 'one', 'omp', fails='one works on DEM-T-001')
-        for others in (json.dumps({**run, 'stands': 'waits for you'}), 'the first factory has no such list'):
+        self.home('one', 'runs').write_text('something else')
+        self.sandbox('login', 'one', 'omp', fails='does not say which tickets')
+        for others in (json.dumps({**run, 'stands': 'waits for you'}), 'null'):  # One with the first factory has no list.
             self.home('one', 'runs').write_text(others)
             self.sandbox('login', 'one', 'omp')
 

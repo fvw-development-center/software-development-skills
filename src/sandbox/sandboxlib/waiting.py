@@ -27,9 +27,11 @@ def _agents(container):
 
 
 def runs(container):
-    """Every run of a factory as its own program tells it: the ticket, how it stands, and the question that waits."""
-    found = [json.loads(line) for line in _inside(container, 'sh', '-c', 'command -v factory > /dev/null && exec factory list').splitlines()]
-    return [{name: str(one[name] or '') for name in ('project', 'ticket', 'stands', 'question')} for one in found]
+    """Every run of a factory as its own program tells it: the ticket, how it stands, and the question that waits. None if it
+    has no such program, as one with the first factory."""
+    said = _inside(container, 'sh', '-c', 'if command -v factory > /dev/null; then exec factory list; else echo null; fi')
+    found = [json.loads(line) for line in said.splitlines()]
+    return None if found == [None] else [{name: str(one[name] or '') for name in ('project', 'ticket', 'stands', 'question')} for one in found]
 
 
 def _screen(container, pane):

@@ -130,7 +130,7 @@ printf 'FROM %s\nRUN apt-get update && apt-get install -y nodejs\n' "$base" | do
 src/sandbox/factory-sandbox create sales --image sales-factory
 ```
 
-Keep the image's entry point and user, and put no credentials in it. A factory keeps the image it was made with; `create` refuses an image built from another version of this checkout's.
+Keep the image's entry point and user, and put no credentials in it. Its `ENV` lines do not reach the tickets, so `export` such settings in a file `/etc/profile.d/NAME.sh`. A factory keeps the image it was made with until you `update` it; `create` refuses an image built from another version of this checkout's.
 
 ## Connect with your own Herdr or SSH
 
