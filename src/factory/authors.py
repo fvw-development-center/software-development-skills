@@ -76,13 +76,13 @@ class Authors:
                     if (words := objection(said, f['id']) or short.count(brief) == 1 and objection(said, brief))]
         if not objected:
             return said, set()
-        checker.disputed(step, seat, objected)
-        stands = [f for f in objected if f['decision'] == 'fix_now']
+        dropped = checker.disputed(step, seat, objected)
+        stands = [f for f in objected if f['id'] not in dropped]
         if stands:
             said += '\n' + self.write(
                 f'{step}-fix-anyway', seat, 'Your objection was looked at, and these findings stand. Fix them now, commit, '
                 'and end with READY.\n\n' + dump([{name: f[name] for name in ('id', 'title', 'reason')} for f in stands]))
-        return said, {f['id'] for f in objected if f['decision'] != 'fix_now'}
+        return said, dropped
 
 
 def objection(said, name):

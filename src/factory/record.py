@@ -187,11 +187,6 @@ class Record:
             if 'scenarios' in answer:
                 self.state.setdefault('scenarios', {})[who] = answer['scenarios']
 
-    def restored(self, ids):
-        """These changes were taken back."""
-        for who, changes in self.state.get('changes', {}).items():
-            self.state['changes'][who] = [change for change in changes if change['id'] not in ids]
-
     def changes(self):
         """What works differently than before the ticket, by intention or not."""
         return [change for changes in self.state.get('changes', {}).values() for change in changes]

@@ -99,6 +99,9 @@ class Settings:
             models = {settings.seats[seat]['model'] for seat in settings.readers[name].values()}
             if len(models) < (2 if name in ('design', 'code') else 1):
                 raise Trouble(f'{FILE}: readers.{name} needs {"two different models" if name in ("design", "code") else "a reader"}')
+        shared = settings.readers['before'].keys() & {*settings.readers['code'], *settings.readers['last']}
+        if shared:  # They read together, each in a conversation of its own.
+            raise Trouble(f'{FILE}: readers.before needs names of its own, not {sorted(shared)}')
         return settings
 
 
@@ -159,14 +162,18 @@ def open_job(home, project, ticket, start=True):
         raise Trouble(f'{ticket!r} is not the id of a ticket')
     project, ticket = Path(git(project, 'rev-parse', '--show-toplevel').strip()), ticket.upper()
     kept = home.folder(project, ticket) / 'job.json'
+    owner = kept.with_name('project')  # Whose run this is, also before it has kept its settings: a permission is for one.
+    if owner.exists() and owner.read_text() != str(project):
+        raise Trouble(f'{ticket} has a run already in another folder with the same name, {owner.read_text()}')
     if kept.exists():
         job = Job.load(kept)
-        if job.project != str(project):
-            raise Trouble(f'{ticket} has a run already in another folder with the same name, {job.project}')
         return job
     if not start:
         raise Trouble(f'{ticket} has no run in {project.name}; factory run {ticket} starts one')
-    return new_job(home, project, ticket)
+    job = new_job(home, project, ticket)
+    owner.parent.mkdir(parents=True, exist_ok=True)
+    owner.write_text(str(project))
+    return job
 
 
 def new_job(home, project, ticket):

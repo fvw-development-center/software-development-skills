@@ -134,8 +134,9 @@ class Orchestrator:
                             f'met:\n{dump(self.record.unmet())}\n\nWhat you decided for the owner:\n'
                             f'{dump(self.record.state.get("decided", []))}', {'report': '...', 'look_at': ['ids']}, wrong)
         titles = ''.join(f'\n- {f["title"]} ({f["where"]})' for f in later if f['id'] in (told.get('look_at') or []))
+        unmet = ''.join(f'\n- {name}' for name in self.record.unmet())
         (self.record.folder / 'report.md').write_text(
-            told['report'].strip() + (f'\n\nPut off, but worth a look:{titles}' if titles else '') + '\n')
+            (f'Not met, says the last reader:{unmet}\n\n' if unmet else '') + told['report'].strip() + (f'\n\nPut off, but worth a look:{titles}' if titles else '') + '\n')
 
     def talk(self, text):
         """The owner talks to it, also while the run goes on. It answers from a copy of its conversation, so the run is

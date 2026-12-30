@@ -53,18 +53,18 @@ The second ticket was never built with the first factory. New readers then looke
 1. **Design.** An architect writes documents only: decision records, interfaces, and a table with a proof for each acceptance scenario. Two reviewers from different model families read them.
 2. **Build.** One builder writes tests, code and documentation. The program runs the project's full check on a clean copy, sees that no new test file passes on the old code, and plants small bugs in the changed files. The fast tests must notice at least 80% of them, on every ticket.
 3. **Code review** by the same two families, and by a reader who only compares with what worked before.
-4. **Second look.** The orchestrator sees what the checker put off, and everything that works differently than before, also where the design asks for it. It may have some of it corrected after all, once. In a trial a fault that somebody would meet had been put off, and a loss that the design asked for reached nobody.
+4. **Second look.** The orchestrator sees what the checker put off, and everything that works differently than before, also where the design asks for it. It may have some of it corrected after all, once. The reader who compares with the old behaviour then says again what is different, as after every correction of the product. In a trial a fault that somebody would meet had been put off, and a loss that the design asked for reached nobody.
 5. **Last reader,** who has seen nothing yet, answers for every scenario.
 6. **End.** The checks run again if the ticket changed since, the orchestrator writes a report, and the program opens the pull request if the owner allowed it.
 
-A finding needs a proof that a program can run or check. The checker decides: correct now, later, wrong, or the same as another one. After a correction the program runs the proof again, and what it still sees stays open, whatever anybody says. **How likely a problem is counts as much as how wrong it is.** What will hardly ever happen is written down, listed in the pull request, and the work goes on.
+A finding needs a proof that a program can run or check. The checker decides: correct now, later, wrong, or the same as another one. After a correction the program runs the proof again, and what it still sees stays open until the checker finds that the proof expected too much. **How likely a problem is counts as much as how wrong it is.** What will hardly ever happen is written down, listed in the pull request, and the work goes on.
 
 **What holds the agents** is not a record they fill in:
 
 - The program refuses a commit that changes a guard, the settings, a scenario of the ticket or the history.
 - A ticket works in a copy without a remote. The project's code and the agents that write can run as a user who opens neither the records of the run nor the logins. The others only read.
 - The orchestrator only chooses among the ways the program offers. It cannot deliver a serious fault, publish, or give itself more time twice.
-- The settings (`factory.json`) are read from the commit the ticket starts from, and a run keeps them.
+- The settings (`factory.json`) are read from the commit the ticket starts from, and a run keeps them. A ticket whose note has a status starts only when that is Ready or In Progress.
 
 **The code is small on purpose.** It is one package, in which each module owns one concern, and it is not split into the contexts of [ADR-001](ADR-001-incremental-domain-model.md). A rule belongs in the program only if it can be checked without judgment.
 

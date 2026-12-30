@@ -83,7 +83,9 @@ class FindingsTest(Play):
         self.decides('code-review-2-used-up', ('code-review-1-a-F1', 'later', 'rare'))
         ticket = self.play()
         self.assertIn('nothing was committed', self.told['code-review-1-again-fix.1'])
-        self.assertIn('code-review-2-a', self.calls)
+        self.assertNotIn('code-review-2-a', self.calls)  # There is nothing new to read.
+        for known in ('You decide what happens', 'half(-1)', '"output": "', 'The rounds of corrections are used up'):
+            self.assertIn(known, self.told['code-review-2-used-up'])
         self.assertIn('Findings corrected: 0\n- Left for later: 1', summary(ticket.job, ticket.record))
 
     def test_the_same_in_the_design_review(self):
@@ -93,6 +95,36 @@ class FindingsTest(Play):
         self.design('design-review-1-again-fix.1', **{'docs/adr/ADR-001-half.md': ADR + 'It is told.\n'})
         self.play()
         self.assertIn('design-review-2-a', self.calls)
+
+    def test_a_proof_whose_file_the_builder_took_over_runs_as_it_was(self):
+        proof = self.a_test()
+        self.finds('code-review-1-a', self.finding(proof=proof))
+        self.decides('code-review-1-checker', ('code-review-1-a-F1', 'fix_now', 'yes'))
+        self.do('code-review-1-fix.1', {proof['path']: NEW})
+        self.do('code-review-1-again-fix.1', {'src/half.py': GOOD.replace('n == 0', 'n < 0'), 'test/unit/test_half.py': MINUS})
+        self.play()
+        self.assertIn('still shows the problem', self.told['code-review-1-again-fix.1'])
+
+    def test_a_proof_that_does_not_run_any_more_is_for_its_reader_to_judge(self):
+        self.finds('code-review-1-a', self.finding(proof=self.mutant()))
+        self.decides('code-review-1-checker', ('code-review-1-a-F1', 'fix_now', 'untested'))
+        self.do('code-review-1-fix.1', {'src/half.py': 'def half(n):\n    return 0 if n < 0 else n // 2\n', 'test/unit/test_half.py': MINUS})
+        self.play()
+        self.assertRegex(self.told['code-review-2-a'], r'(?s)The proof of \[\s*"F1"\s*\] does not run any more')
+        self.assertNotIn('does not run any more', self.told['code-review-2-b'])
+
+    def test_a_proof_that_expects_too_much_does_not_keep_a_corrected_fault_open(self):
+        self.finds('code-review-1-a', self.finding(proof=self.a_test()))
+        self.decides('code-review-1-checker', ('code-review-1-a-F1', 'fix_now', 'yes'))
+        nothing = GOOD.replace('n == 0: return 0', 'n < 0: return None')
+        self.do('code-review-1-fix.1', {'src/half.py': nothing, 'test/unit/test_half.py': NEW
+                + '    def test_minus(self): self.assertIsNone(half(-1))\n'})
+        self.says['code-review-1-again-fix.1'] = 'OBJECTION F1: closed, negative numbers give nothing now\nREADY'
+        self.decides('code-review-1-again-objection', ('code-review-1-a-F1', 'closed', 'none is as good as 0'))
+        ticket = self.play()
+        said = summary(ticket.job, ticket.record)
+        self.assertIn('Findings corrected: 1\n- Left for later: 0', said)
+        self.assertIn('although a proof held: 0', said)
 
     def test_an_objection_may_use_the_short_id(self):
         self.finds('code-review-1-a', self.finding(proof=self.a_test()))
@@ -119,12 +151,25 @@ class FindingsTest(Play):
             self.assertIn(text, self.told['code-review-1-fix.2'])
 
     def test_a_scenario_that_is_not_met_is_said_first(self):
-        self.says['last-reader-1-c'] = {'scenarios': [{'scenario': 'Halve a number', 'met': False}],
-                                        'findings': [self.finding(blocks=False)]}
+        not_met = [{'scenario': 'Halve a number', 'met': False}]
+        self.says['last-reader-1-c'] = {'scenarios': not_met, 'findings': []}
+        self.says['last-reader-1-c-again'] = {'scenarios': not_met, 'findings': [self.finding(blocks=False)]}
         self.decides('last-reader-1-checker', ('last-reader-1-c-F1', 'later', 'unproven'))
         ticket = self.play()
         self.assertIn('**Not met, says the last reader:**\n  - Halve a number', summary(ticket.job, ticket.record))
+        self.assertIn('needs a finding', self.told['last-reader-1-c-again'])
         self.assertIn('Halve a number', self.told['report'].split('does not see met')[1])
+        self.assertTrue((ticket.record.folder / 'report.md').read_text().startswith('Not met, says the last reader:\n- Halve'))
+
+    def test_a_scenario_that_only_lacked_a_test_is_met_in_the_end(self):
+        self.says['last-reader-1-c'] = {'scenarios': [{'scenario': 'Halve a number', 'met': False}],
+                                        'findings': [self.finding(proof=self.mutant())]}
+        self.decides('last-reader-1-checker', ('last-reader-1-c-F1', 'fix_now', 'untested'))
+        self.do('last-reader-1-fix.1', {
+            'test/unit/test_half.py': NEW + '    def test_seven(self): self.assertEqual(half(7), 3)\n'})
+        ticket = self.play()
+        self.assertIn('last-reader-2-c', self.calls)
+        self.assertNotIn('Not met', summary(ticket.job, ticket.record))
 
     def test_what_worked_before_is_shown_and_its_proof_runs_on_the_old_code(self):
         self.build(**{'src/math.py': 'def add(a, b): return a + b + 1\n',
@@ -144,6 +189,13 @@ class FindingsTest(Play):
         self.decides('code-review-1-checker', ('code-review-1-o-F1', 'later', 'old'))
         self.assertFalse(self.play().record.findings[0]['holds'])
         self.assertIn('the ticket did not cause it', self.told['code-review-1-proofs-o'])
+
+    def test_a_proof_that_cannot_run_on_the_old_code_compares_nothing(self):
+        self.says['code-review-1-o'] = {'compared': ['adding'], 'changed': [], 'findings': [self.finding(proof=self.a_test())]}
+        self.finds('code-review-1-proofs-o')
+        self.decides('code-review-1-checker', ('code-review-1-o-F1', 'later', 'new'))
+        self.assertFalse(self.play().record.findings[0]['holds'])
+        self.assertIn('it compares nothing', self.told['code-review-1-proofs-o'])
 
 
 class LastRoundTest(Play):
@@ -251,11 +303,29 @@ class SecondLookTest(Play):
         self.assertIn('Give the list "changed" again', self.told['code-review-2-o'])
         self.assertEqual([c['what'] for c in ticket.record.changes()], ['Halving is slower'])
 
+    def test_a_change_that_the_correction_did_not_take_back_stays_on_the_list(self):
+        self.says['code-review-1-o'] = {'compared': [], 'changed': [self.CHANGE], 'findings': []}
+        self.says['second-look'] = {'correct': [{'id': 'changed-o-C1', 'reason': 'nobody asked for it'}]}
+        self.do('second-look-fix.1', {'src/other.py': 'x = 1\n'})
+        self.says['second-look-1-o'] = {'compared': [], 'changed': [self.CHANGE], 'findings': []}
+        ticket = self.play()
+        self.assertIn('nobody asked for it', self.told['second-look-1-o'])
+        self.assertIn('Works differently than before: 1', summary(ticket.job, ticket.record))
+
+    def test_what_the_last_reader_has_corrected_is_compared_with_the_old_behaviour_too(self):
+        self.says['last-reader-1-c'] = {'scenarios': [{'scenario': 'Halve a number', 'met': True}],
+                                        'findings': [self.finding(proof=self.a_test())]}
+        self.decides('last-reader-1-checker', ('last-reader-1-c-F1', 'fix_now', 'yes'))
+        self.do('last-reader-1-fix.1', {'src/half.py': GOOD.replace('n == 0', 'n < 0'), 'test/unit/test_half.py': MINUS})
+        self.says['last-reader-2-o'] = {'compared': [], 'changed': [self.CHANGE], 'findings': []}
+        self.assertEqual(len(self.play().record.changes()), 1)
+        self.assertNotIn('last-reader-1-o', self.calls)
+
     def test_what_it_names_and_nobody_corrects_stays_open(self):
         self.put_off()
         self.settings['limits']['rounds'] = 0
         self.says['second-look'] = {'correct': [{'id': 'code-review-1-a-F1', 'reason': 'people do halve -1'}]}
-        self.decides('last-reader-1-used-up', ('code-review-1-a-F1', 'later', 'rare'))
+        self.decides('second-look-1-used-up', ('code-review-1-a-F1', 'later', 'rare'))
         ticket = self.play()
         self.assertEqual(ticket.record.findings[0]['decision'], 'later')
         self.assertNotIn('people do halve -1', self.told['last-reader-1-c'])

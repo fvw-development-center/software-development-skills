@@ -110,12 +110,12 @@ class Ticket:
         first = {**{who: self.prompts.fill('code-review.md', FACTS=facts) for who in readers['code']},
                  **{who: self.prompts.fill('before.md', FACTS=facts) for who in readers['before']}}
         head = self.review.rounds('code-review', 'code', {**readers['code'], **readers['before']}, first, 'builder', quick, head,
-                                  also={who: (compared, CHANGED) for who in readers['before']})
-        head, latest, still = self.second_look(head, quick)
+                                  also=self.lists())
+        head, latest = self.second_look(head, quick)
         facts = once('last-reader-facts', lambda: self.checks.facts(head, 'last-reader', designed))
         text = '\n\n'.join([self.prompts.fill('code-review.md', FACTS=facts), self.prompts.fill('last-reader.md'), *latest])
-        head = self.review.rounds('last-reader', 'code', readers['last'], {who: text for who in readers['last']}, 'builder',
-                                  quick, head, also=self.scenarios_too(), still=still)
+        head = self.review.rounds('last-reader', 'code', self.last_readers(), {who: text for who in readers['last']},
+                                  'builder', quick, head, families=self.know_it('code-review'), also=self.lists())
         head = self.finish(head, quick, thorough)
         once('finished', lambda: self.record.log('FINISHED', head=head) or head)
         self.orchestrator.report()
@@ -135,33 +135,56 @@ class Ticket:
 
     def second_look(self, head, check):
         """The orchestrator may still have something corrected that the checker put off, or that works differently now.
-        Returns the commit, what the last reader is told about it, and what a program still sees open."""
+        Returns the commit, and what the last reader is told about it."""
         self.reading.show(head)
         chosen = self.record.once('second-look-chosen', self.orchestrator.second_look)
         if not chosen:
-            return head, [], []
+            return head, []
         for item in chosen:
             self.record.finding(item)
         self.record.log('second look: corrected after all', findings=[item['title'] for item in chosen])
-        _, dropped, head, still = self.review.corrected('second-look', 'code', 'builder', chosen, check, head)
-        open_ = {item['id'] for item in still}
-        fixed = [item for item in chosen if item['id'] not in dropped | open_]
-        self.record.restored({item['id'] for item in fixed})
-        lines = '\n'.join(f'- {item["title"]} ({item["where"]}): {item["reason"]}' for item in fixed)
-        return head, [self.prompts.fill('latest.md', LATEST=lines)] if fixed else [], still
+        before = head
+        said, dropped, head, still, _ = self.review.corrected('second-look', 'code', 'builder', chosen, check, head)
 
-    def scenarios_too(self):
-        return {who: (self.answered, 'Give the list "scenarios" again in full too, as it is now.')
-                for who in self.c.readers['last']}
+        def listed_as(*without):
+            return '\n'.join(f'- {item["title"]} ({item["where"]}): {item["reason"]}' for item in chosen
+                             if item['id'] not in without)
+        if still or not self.checks.tests_only(before, head):  # Whoever knows the old behaviour says what is different now.
+            readers = self.c.readers['before']
+            head = self.review.rounds('second-look', 'code', readers, {}, 'builder', check, head, since=before,
+                                      families=self.know_it('code-review'), also=self.lists(), still=still,
+                                      said=f'These had to be corrected after all:\n{listed_as(*dropped)}\n\n{said}')
+        lines = listed_as(*(f['id'] for f in self.record.findings if f.get('decision') != 'fix_now'))
+        return head, [self.prompts.fill('latest.md', LATEST=lines)] if lines else []
+
+    def last_readers(self):
+        """The last reader, and after a correction also whoever compares with the old behaviour."""
+        return {**self.c.readers['last'], **self.c.readers['before']}
+
+    def know_it(self, family):
+        """Readers whose conversation goes on."""
+        return dict.fromkeys(self.c.readers['before'], family)
+
+    def lists(self):
+        """What a reader has to list, and what it is asked for again after corrections."""
+        return {**dict.fromkeys(self.c.readers['before'], (compared, CHANGED)),
+                **dict.fromkeys(self.c.readers['last'],
+                                (self.answered, 'Give the list "scenarios" again in full too, as it is now.'))}
 
     def answered(self, answer):
         """The last reader has to answer for every scenario of the ticket."""
         def plain(text):
             return re.sub(r'\s+', ' ', str(text)).strip().lower()
-        given = {plain(s.get('scenario')): s for s in answer.get('scenarios') or [] if isinstance(s, dict)}
+        given = answer.get('scenarios') or []
+        if not isinstance(given, list) or not all(isinstance(s, dict) for s in given):
+            return 'It must hold a list "scenarios", each an object with "scenario" and "met".'
+        given = {plain(s.get('scenario')): s for s in given}
         missing = [name for name in self.checks.scenarios() if plain(name) not in given]
         if missing:
             return f'"scenarios" must hold every acceptance scenario of the ticket with its exact title. Missing: {missing}.'
+        fresh = {name for name, s in given.items() if s.get('met') is not True} - {plain(name) for name in self.record.unmet()}
+        if fresh and not answer.get('findings'):
+            return f'A scenario that is not met needs a finding that says what is wrong: {sorted(fresh)}.'
         return listed(answer)
 
     def finish(self, head, quick, thorough):
@@ -173,8 +196,10 @@ class Ticket:
             before, head = head, self.authors.settled(f'final-{turn}', 'builder', thorough)
             if head == before or self.checks.tests_only(before, head):
                 return head
-            read = self.review.rounds(f'final-recheck-{turn}', 'code', self.c.readers['last'], {}, 'builder', quick, head,
-                                      since=before, family='last-reader', also=self.scenarios_too())
+            read = self.review.rounds(
+                f'final-recheck-{turn}', 'code', self.last_readers(), {}, 'builder', quick, head, since=before,
+                families={**dict.fromkeys(self.c.readers['last'], 'last-reader'), **self.know_it('code-review')},
+                also=self.lists())
             if read == head:
                 return head
             head = read

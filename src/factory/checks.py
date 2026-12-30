@@ -188,8 +188,9 @@ class Checks:
         report, output = self.plant(files, self.copy('planted', head), f'{step}-planted')
         if report is None:
             return ('The run with planted bugs did not work with your change, although it did before. That can be a test that '
-                    f'fails when this tool runs it, or a file that it cannot read. Its files: {files}. Its output:\n{output}')
-        caught, missed, ignored = report
+                    f'fails when this tool runs it, a file that it cannot read, or too little time or memory. Its files: {files}. '
+                    f'Its output:\n{output}')
+        caught, missed, ignored, _ = report
         planted = caught + len(missed)
         score = round(100 * caught / planted, 2) if planted else None
         self.record.log(f'{step}: planted bugs', score=score, caught=caught, missed=len(missed), ignored=ignored)
@@ -207,10 +208,10 @@ class Checks:
 
     def plant(self, files, place, name):
         """The report of a run with planted bugs, or None if it did not work, and the end of its output. Such a tool may
-        also end with an error because too few bugs were noticed, so that alone says nothing."""
+        also end with an error because too few bugs were noticed, so that says nothing if every bug has a result."""
         run = self.place.run(self.commands['mutation'].replace('{files}', ','.join(files)), place, minutes=60, name=name)
         report = read_report(self.place.run(f'cat {self.commands["mutation_report"]}', place).out)
-        if report and run.code and not report[0] + len(report[1]):
+        if report and run.code and (report[3] or not report[0] + len(report[1])):
             report = None
         return report, run.text[-3000:]
 
@@ -249,11 +250,14 @@ class Checks:
         moved = [path for path in self.changed(head, since=design_head) if path.startswith(self.c.docs)]
         self.record.log(f'{step}: old tests on the new code', all_pass=done.code == 0)
         result = 'all pass' if done.code == 0 else f'some fail. The end of the output:\n{done.text[-3000:]}'
-        red = ''.join(f'\n- {what}: {paths}' for what, paths in self.record.state.get('red', {}).items() if paths)
+        state = self.record.state
+        score = 'none could be planted' if state.get('score') is None else f'{state["score"]}%'
+        red = ''.join(f'\n- {what}: {paths}' for what, paths in state.get('red', {}).items() if paths)
         return ('Facts from the program. Judge whether a case was lost without a reason in the ticket.\n'
                 f'The tests that existed before, on the new product: {result}\n'
                 f'The test files of this ticket, on the old product:{red or " none"}\n'
-                f'Planted bugs that comments in the code or settings of the tool left out: {self.record.state.get("ignored") or 0}\n'
+                f'Planted bugs that the fast tests notice: {score}. Left out by comments in the code or settings of the tool: '
+                f'{state.get("ignored") or 0}\n'
                 f'Documents changed since the design was reviewed: {moved or "none"}\n'
                 f'Lines removed from existing tests:\n{removed[:12000] or "none"}')
 
@@ -268,20 +272,22 @@ class Checks:
 
 
 def read_report(text):
-    """Caught, missed and ignored changes from a mutation report in the common JSON format."""
+    """From a mutation report in the common JSON format: how many changes were caught, those that were missed, how many
+    were ignored, and how many have no result. None if it is no such report."""
+    caught, missed, ignored, without = 0, [], 0, 0
     try:
-        files = json.loads(text)['files']
-    except (ValueError, KeyError, TypeError):
+        for path, found in json.loads(text)['files'].items():
+            for bug in found['mutants']:
+                if bug['status'] in ('Killed', 'Timeout'):
+                    caught += 1
+                elif bug['status'] == 'Ignored':
+                    ignored += 1
+                elif bug['status'] in ('Survived', 'NoCoverage'):
+                    unreached = ' (no test reaches it)' if bug['status'] == 'NoCoverage' else ''
+                    missed.append(f'{path}:{bug["location"]["start"]["line"]}, {bug.get("mutatorName")}, '
+                                  f'{squeezed(bug.get("replacement") or "")[:90]}{unreached}')
+                elif bug['status'] != 'CompileError':  # Not a change that could be a product.
+                    without += 1
+    except (ValueError, KeyError, TypeError, AttributeError):
         return None
-    caught, missed, ignored = 0, [], 0
-    for path, found in files.items():
-        for bug in found['mutants']:
-            if bug['status'] in ('Killed', 'Timeout'):
-                caught += 1
-            elif bug['status'] == 'Ignored':
-                ignored += 1
-            elif bug['status'] in ('Survived', 'NoCoverage'):
-                unreached = ' (no test reaches it)' if bug['status'] == 'NoCoverage' else ''
-                missed.append(f'{path}:{bug["location"]["start"]["line"]}, {bug.get("mutatorName")}, '
-                              f'{squeezed(bug.get("replacement") or "")[:90]}{unreached}')
-    return caught, missed, ignored
+    return caught, missed, ignored, without

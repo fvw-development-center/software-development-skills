@@ -52,6 +52,11 @@ class CommitTest(Play):
         self.settings['commands']['mutation'] = '! test -e src/half.py && python3 mutate.py {files}'
         self.assertIn('did not work with your change', self.refusal(BUILD))
 
+    def test_a_tool_that_fails_halfway_gives_no_score(self):
+        mutants = json.dumps({'files': {'src/half.py': {'mutants': [{'status': 'Killed'}, {'status': 'RuntimeError'}]}}})
+        self.settings['commands']['mutation'] = f"echo '{mutants}' > report.json; ! test -e src/half.py"
+        self.assertIn('did not work with your change', self.refusal(BUILD))
+
     def test_a_tool_that_ends_with_an_error_and_plants_nothing_gives_no_score(self):
         self.settings['commands']['mutation'] = 'echo \'{"files": {}}\' > report.json; ! test -e src/half.py'
         self.assertIn('did not work with your change', self.refusal(BUILD))
@@ -118,6 +123,7 @@ class FactsTest(Play):
                       'test/unit/test_wrong.py': OLD.replace(', 3)', ', 9)')})
         said = self.facts()
         self.assertIn('on the new product: all pass', said)
+        self.assertIn('Planted bugs that the fast tests notice: none could be planted.', said)
         self.assertIn("fail there: ['test/unit/test_wrong.py']", said)
         self.assertRegex(said, r"cannot run there[^:]*: \['test/unit/test_half.py'\]")
         self.assertRegex(said, r"nobody ran on the old code: \['test/unit/test_math.py'\]")
@@ -213,6 +219,7 @@ class SettingsTest(unittest.TestCase):
         self.assertIn('product is missing', self.faults(product=[]))
         self.assertIn('commands.full is missing', self.faults(commands={}))
         self.assertIn("seats that do not exist: ['nobody']", self.faults(readers={'last': {'c': 'nobody'}}))
+        self.assertIn("needs names of its own, not ['astra']", self.faults(readers={'before': {'astra': 'red'}}))
         self.assertIn('readers.last needs a reader', self.faults(readers={'last': {}}))
         self.assertIn('readers.code needs two different models', self.faults(readers={'code': {'a': 'red', 'b': 'red'}}))
         with self.assertRaisesRegex(Trouble, 'not JSON'):

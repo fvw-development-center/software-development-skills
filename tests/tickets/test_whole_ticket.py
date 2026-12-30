@@ -21,7 +21,7 @@ class WholeTicketTest(Play):
         self.assertNotIn('{{', ''.join(self.told.values()))
         self.assertIn('All is well', (ticket.record.folder / 'report.md').read_text())
         self.assertEqual(sorted(path.name for path in ticket.record.folder.iterdir()),
-                         ['job.json', 'log.jsonl', 'report.md', 'state.json', 'tmp'])
+                         ['job.json', 'log.jsonl', 'project', 'report.md', 'state.json', 'tmp'])
 
     def test_a_finished_run_does_nothing_twice(self):
         self.play()
@@ -63,7 +63,8 @@ class WholeTicketTest(Play):
         self.do('last-reader-1-fix.1', {'src/half.py': fixed + '# FORBIDDEN\n', 'test/unit/test_half.py': MINUS})
         self.do('final-1-repair-1.1', {'src/half.py': fixed})
         self.play()
-        self.assertEqual(self.calls[-4:], ['last-reader-2-c', 'final-1-repair-1.1', 'final-recheck-1-1-c', 'report'])
+        self.assertEqual([call for call in self.calls[-6:] if not call.endswith('-o')],
+                         ['last-reader-2-c', 'final-1-repair-1.1', 'final-recheck-1-1-c', 'report'])
 
 
 class StartTest(Play):
@@ -104,6 +105,15 @@ class StartTest(Play):
 
     def test_two_folders_of_one_name_do_not_share_a_run(self):
         self.play()
+        self.project = self.project.rename(self.root / 'elsewhere')
+        (self.root / 'second').mkdir()
+        self.project = self.project.rename(self.root / 'second/toy')
+        with self.assertRaisesRegex(Trouble, 'another folder with the same name'):
+            self.ticket()
+
+    def test_a_permission_before_the_start_is_only_for_that_folder(self):
+        self.commit()
+        self.assertEqual(main(['allow', 'toy-t-001', 'pull_request'], self.project), 0)
         self.project = self.project.rename(self.root / 'elsewhere')
         (self.root / 'second').mkdir()
         self.project = self.project.rename(self.root / 'second/toy')

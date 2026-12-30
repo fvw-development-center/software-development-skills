@@ -3,6 +3,7 @@ from .orchestrator import dump
 from .proofs import kind_of, proper
 
 DECISIONS = ('fix_now', 'later', 'wrong')
+CLOSED = ('"closed" means that the product is right now, and that a proof which still fails expects more than is right.')
 QUOTE = '"quote": in "path" and "content" the file and the exact text of the {what}, and in "example" {example}.'
 PROOFS = {
     'design': 'A proof here is ' + QUOTE.format(
@@ -18,14 +19,14 @@ def only(item, *names):
     return {name: item.get(name) for name in names}
 
 
-def deciding(ids):
-    """The check of an answer that must decide about exactly these findings."""
+def deciding(ids, *more):
+    """The check of an answer that must decide about exactly these findings. more: further decisions it may take."""
     def wrong(answer):
         given = [d for d in answer.get('decisions') or [] if isinstance(d, dict)]
         if sorted(str(d.get('id')) for d in given) == sorted(ids) \
-                and all(d.get('decision') in DECISIONS and d.get('reason') and proper(d.get('proof')) for d in given):
+                and all(d.get('decision') in (*DECISIONS, *more) and d.get('reason') and proper(d.get('proof')) for d in given):
             return None
-        return ('It must hold one decision (fix_now, later or wrong) with a reason, and a proof only as an object of texts, '
+        return (f'It must hold one decision ({", ".join((*DECISIONS, *more))}) with a reason, and a proof only as an object of texts, '
                 f'for exactly these ids: {sorted(ids)}.')
     return wrong
 
@@ -125,18 +126,31 @@ class Checker:
                                        **({'proof': d['proof']} if d.get('proof') else {}))
 
     def disputed(self, step, author, items):
-        """The author says that these findings are wrong. The checker reads the evidence and decides again."""
-        told = [only(f, 'id', 'title', 'where', 'why', 'reason', 'objection') for f in items]
-        first = '' if f'{step}-checker' in self.record.state['sessions'] else self.prompts.fill('disputed.md') + '\n\n'
-        answer = self.ask(f'{step}-objection', f'{step}-checker', f'{first}The {author} was told to fix these findings and '
-                          'answers that they are wrong ("objection"). Look at the evidence in the files and decide each one '
-                          'again, with fix_now, later or wrong. Answer with one JSON object and only these ids: '
-                          '{"decisions":[{"id":"...","decision":"...","reason":"..."}]}\n' + dump(told),
-                          deciding({f['id'] for f in items}))
-        by_id = {d['id']: d for d in answer['decisions']}
-        for f in items:
-            f.update(decision=by_id[f['id']]['decision'], reason=by_id[f['id']]['reason'], settled_by='checker')
-            self.record.finding(only(f, 'id', 'decision', 'reason', 'settled_by', 'objection'))
+        """The author says that these findings are wrong or closed. The checker reads the evidence and decides again.
+        Returns the ids that need no correction any more."""
+        answer = self.ask(f'{step}-objection', f'{step}-checker', f'{self.opening(step)}The {author} was told to fix these '
+                          'findings and answers that they are wrong or closed already ("objection"). Look at the evidence in '
+                          f'the files and decide each one again, with fix_now, later, wrong or closed. {CLOSED} Answer with one '
+                          'JSON object and only these ids: {"decisions":[{"id":"...","decision":"...","reason":"..."}]}\n'
+                          + self.known(items, 'objection'), deciding({f['id'] for f in items}, 'closed'))
+        return {f['id'] for f in items if self.settle(f, answer) != 'fix_now'}
+
+    def opening(self, step):
+        """What a checker has to know first, unless this conversation has begun."""
+        return '' if f'{step}-checker' in self.record.state['sessions'] else self.prompts.fill('disputed.md') + '\n\n'
+
+    def known(self, items, *more):
+        """All that is known about these findings, for a checker who may not have seen them yet."""
+        return dump([{**only(f, 'id', 'by', 'title', 'rule', 'where', 'why', 'when', 'proof', 'reason', *more),
+                      'output': str(f.get('output') or '')[-1200:]} for f in items])
+
+    def settle(self, f, answer):
+        """What the checker decided in the end. What is closed counts as corrected."""
+        given = next(d for d in answer['decisions'] if d['id'] == f['id'])
+        f.update(decision='fix_now' if given['decision'] == 'closed' else given['decision'], reason=given['reason'],
+                 settled_by='checker')
+        self.record.finding(only(f, 'id', 'decision', 'reason', 'settled_by', 'objection'))
+        return given['decision']
 
     def used_up(self, step, name, kind, open_, owner_only):
         """No rounds left: what does no serious harm is written down and the work goes on.
@@ -145,7 +159,7 @@ class Checker:
         gaps = {f['id'] for f in open_ if kind == 'code' and kind_of(f) == 'mutant'}
 
         def wrong(answer):
-            fault = deciding(ids)(answer)
+            fault = deciding(ids, 'closed')(answer)
             if fault:
                 return fault
             stay = {d['id'] for d in answer['decisions'] if d['decision'] == 'fix_now'}
@@ -153,13 +167,9 @@ class Checker:
                 return ('The product is right in these, only a test is missing, so they cannot stay fix_now: '
                         f'{sorted(stay & gaps)}.')
             return None if not stay or answer.get('question') else 'When a finding stays fix_now it needs "question".'
-        told = self.ask(f'{step}-used-up', f'{step}-checker', self.prompts.fill('used-up.md', NAME=name) + '\n'
-                        + dump([only(f, 'id', 'title', 'when') for f in open_]), wrong)
-        by_id = {d['id']: d for d in told['decisions']}
-        still = [f for f in open_ if by_id[f['id']]['decision'] == 'fix_now']
-        for f in open_:
-            if f not in still:
-                self.put_off(f, by_id[f['id']]['decision'], by_id[f['id']]['reason'], 'checker')
+        told = self.ask(f'{step}-used-up', f'{step}-checker', self.opening(step)
+                        + self.prompts.fill('used-up.md', NAME=name, CLOSED=CLOSED) + '\n' + self.known(open_), wrong)
+        still = [f for f in open_ if self.settle(f, told) == 'fix_now']
         if not still:
             self.record.log(f'{step}: written down, the work goes on', findings=[f['title'] for f in open_])
             return [], ''
@@ -171,10 +181,7 @@ class Checker:
             owner_only=owner_only, only_owner=('later',))
         if way == 'later':
             for f in still:
-                self.put_off(f, 'later', 'The owner decided to do it later.', 'owner')
+                self.record.finding({'id': f['id'], 'decision': 'later', 'reason': 'The owner decided to do it later.',
+                                     'settled_by': 'owner'})
             return [], ''
         return still, f'\n\n{words}'
-
-    def put_off(self, f, decision, reason, by):
-        f.update(decision=decision, reason=reason, settled_by=by)
-        self.record.finding(only(f, 'id', 'decision', 'reason', 'settled_by'))

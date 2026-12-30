@@ -21,8 +21,9 @@ class Proofs:
         self.record, self.place, self.job, self.checks = record, place, job, checks
         self.c, self.commands = job.settings, job.settings.commands
 
-    def run(self, findings, head, step):
-        """Each proof on a clean copy, a few at a time. Returns id -> (whether it holds, output)."""
+    def run(self, findings, head, step, again=False):
+        """Each proof on a clean copy, a few at a time. Returns id -> (whether it holds, output); None is one that could not
+        be run. again: after a correction, whose tests may have taken the name of the proof's file."""
         quotes = [f for f in findings if kind_of(f) == 'quote']
         runs = [f for f in findings if kind_of(f) != 'quote']
         result = {f['id']: self.quoted(f['proof'], head) for f in quotes}
@@ -30,13 +31,14 @@ class Proofs:
 
         def lane(number):
             place = self.checks.copy(f'proof-{number}', head)
-            return {f['id']: self.one(f.get('proof') or {}, place, head, f'{step}-{f["id"]}')
+            return {f['id']: self.one(f.get('proof') or {}, place, head, f'{step}-{f["id"]}', again)
                     for f in runs[number::lanes]}
         if lanes:
             with ThreadPoolExecutor(lanes) as pool:
                 for part in pool.map(lane, range(lanes)):
                     result.update(part)
-        self.on_the_old_code(runs, result, step)
+        if not again:
+            self.on_the_old_code(runs, result, step)
         for f in findings:
             self.record.log(f'{step}: proof', id=f['id'], kind=kind_of(f), holds=result[f['id']][0], title=f.get('title'))
         return result
@@ -49,8 +51,9 @@ class Proofs:
         place = self.checks.copy('proof-before', self.job.start)
         for f in lost:
             fails, output = self.one(f['proof'], place, self.job.start, f'{step}-{f["id"]}-before')
-            result[f['id']] = not fails, (f'{result[f["id"]][1]}\n\nThe same test on the code before this ticket: '
-                                          + ('it fails there too, so the ticket did not cause it.' if fails else output[-900:]))
+            said = output[-900:] if fails is False else 'it fails there too, so the ticket did not cause it.' if fails \
+                else f'it cannot run there, so it compares nothing. Use only what both have.\n{output[-900:]}'
+            result[f['id']] = fails is False, f'{result[f["id"]][1]}\n\nThe same test on the code before this ticket: {said}'
 
     def quoted(self, proof, head):
         path, content = str(proof.get('path') or ''), squeezed(str(proof.get('content') or ''))
@@ -64,35 +67,36 @@ class Proofs:
             return re.sub(r'[*_`]', '', squeezed(s)).lower()
         return (True, 'The text is there.') if plain(content) in plain(text) else (False, f'That text is not in {path}.')
 
-    def one(self, proof, place, head, label):
+    def one(self, proof, place, head, label, again=False):
         content = str(proof.get('content') or '')
         self.place.run(f'git checkout -q -f {head} && git clean -qfd && {self.commands["generate"]}', place, check=True)
         if proof.get('kind') == 'test':
-            return self.failing_test(str(proof.get('path') or ''), content, place, label)
+            return self.failing_test(str(proof.get('path') or ''), content, place, label, again)
         if proof.get('kind') == 'mutant':
             return self.missed_change(content if content.endswith('\n') else content + '\n', place, label)
-        return False, 'No proof was given.'
+        return None, 'No proof was given.'
 
-    def failing_test(self, path, content, place, label):
+    def failing_test(self, path, content, place, label, again):
         if not re.fullmatch(self.c.new_test, path):
-            return False, f'The path must match {self.c.new_test}.'
-        if self.place.run(f'test -e {path}', place).code == 0:
-            return False, 'That test file exists already; use a new name.'
+            return None, f'The path must match {self.c.new_test}.'
+        if not again and self.place.run(f'test -e {path}', place).code == 0:
+            return None, 'That test file exists already; use a new name.'
         self.place.run(f'mkdir -p "$(dirname {path})" && cat > {path}', place, given=content, check=True)
         run = self.checks.one_test(path, place, label)
         # A failed assertion counts; a file that cannot be loaded or holds no test does not.
-        return run.code != 0 and bool(re.search(self.c.failed_tests, run.text)), run.text[-3000:]
+        holds = False if run.code == 0 else True if re.search(self.c.failed_tests, run.text) else None
+        return holds, run.text[-3000:]
 
     def missed_change(self, content, place, label):
         listed = self.place.run('git apply --recount --numstat -', place, given=content)
         paths = [line.split('\t')[-1] for line in listed.out.splitlines()]
         if listed.code or not paths:
-            return False, 'git apply cannot read the diff: ' + listed.err[-1200:]
+            return None, 'git apply cannot read the diff: ' + listed.err[-1200:]
         if not all(path.startswith(tuple(self.c.product)) for path in paths):
-            return False, f'The diff may change only {self.c.product}, not {paths}.'
+            return None, f'The diff may change only {self.c.product}, not {paths}.'
         applied = self.place.run('git apply --recount --whitespace=nowarn -', place, given=content)
         if applied.code:
-            return False, 'git apply refused the diff: ' + applied.err[-1500:]
+            return None, 'git apply refused the diff: ' + applied.err[-1500:]
         for command in ('types', 'fast_tests', 'tests'):
             run = self.place.run(self.commands[command], place, minutes=20, name=f'{label}-{command}')
             if run.code:
