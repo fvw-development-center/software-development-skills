@@ -13,7 +13,7 @@ def squeezed(text):
 
 def wording(note):
     """The text of a ticket without its head and without links to the documents, which may come at any time."""
-    return re.sub(r'^\s*- \[\[.+\]\][ \t]*\n', '', re.sub(r'\A---\n.*?\n---\n', '', note, flags=re.S), flags=re.M)
+    return re.sub(r'^\s*- \[\[.+\]\][ \t]*(?:\n|\Z)', '', re.sub(r'\A---\n.*?\n---\n', '', note, flags=re.S), flags=re.M)
 
 
 class Checks:
