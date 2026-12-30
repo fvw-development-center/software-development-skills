@@ -1,4 +1,6 @@
 """Many tickets of one project at the same time (ADR-058)."""
+from contextlib import nullcontext
+from contextlib import nullcontext
 import json
 import shutil
 import time
@@ -139,6 +141,22 @@ class ManyTest(Play):
                 for one in (folder, self.root / 'runs/toy/toy-t-001'):
                     shutil.rmtree(one)
                 sh('git rm -q src/half.py src/quarter.py test/unit/test_third.py --ignore-unmatch && git commit -qm gone', self.project)
+
+    def test_a_new_text_is_noticed_before_the_build_and_a_new_status_is_not(self):
+        note, does = self.project / 'tickets/TOY-T-001-halve.md', self.agent
+
+        def edits(message, place):
+            if message.step == 'design.1':
+                note.write_text(change + note.read_text())
+                self.commit()
+            return does(message, place)
+        for change, asked in (('---\nstatus: Ready\n---\n', False), ('Round down.\n\n', True)):
+            with self.subTest(asked), mock.patch.dict(HARNESSES, claude=edits):
+                with self.assertRaises(Waiting) if asked else nullcontext():
+                    self.play()
+                self.assertEqual('build.1' in self.calls, not asked)
+            self.calls.clear()
+            shutil.rmtree(self.root / 'runs/toy/toy-t-001')
 
     def test_what_a_correction_changes_is_claimed_too(self):
         self.finds('code-review-1-a', self.finding(proof=self.a_test()))
