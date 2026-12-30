@@ -1,8 +1,7 @@
 """Which tickets a run's folder holds a delivery of, in every layout the factory has written (factory-run-layout).
 
-It answers only which tickets, from the names the layout gives, and uses only the standard library: `factory-sandbox` also
-runs this file as it is, inside a container whose factory can be older (ADR-047). The caller gives the parser of a pin,
-which here is the one of records.py.
+It answers only which tickets, from the names the layout gives. The caller gives the parser of a pin, which here is the one
+of records.py.
 """
 import os
 from pathlib import Path

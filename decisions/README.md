@@ -59,3 +59,4 @@ Each record gives its status, the date, the context, the options with their trad
 - [ADR-053](ADR-053-the-owner-can-name-a-delegate-who-answers-for-them.md): The owner can name a delegate who answers for them
 - [ADR-054](ADR-054-a-ticket-session-survives-more-than-one-factory-update.md): A ticket session survives more than one factory update
 - [ADR-055](ADR-055-a-small-program-and-a-deputy-of-the-owner-take-a-ticket-to-its-pull-request.md): A small program and a deputy of the owner take a ticket to its pull request
+- [ADR-056](ADR-056-the-program-comes-with-the-container-and-the-builder-is-another-user.md): The program comes with the container, and the builder is another user

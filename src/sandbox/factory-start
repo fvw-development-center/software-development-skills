@@ -37,7 +37,10 @@ mv "$identity.new" "$identity"
 original=no
 [[ -f $volume/factory-id && ! -L $volume/factory-id && $(cat "$volume/factory-id") == "$FACTORY_ID" ]] && original=yes
 
-install -d -o "$user" -g "$user" "$volume/home" "$volume/work"
+# The home holds the logins and the records of the runs, which builder does not open.
+install -d -o "$user" -g "$user" -m 700 "$volume/home"
+install -d -o "$user" -g "$user" "$volume/work"
+install -d -o builder -g builder -m 700 "$volume/builder" "$volume/copies"
 # Claude Code lanes put their sockets here: under the home, their paths can be longer than Linux accepts.
 runtime=/run/user/$(id -u "$user")
 install -d -m 755 /run/user

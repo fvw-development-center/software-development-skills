@@ -21,7 +21,6 @@ EXACT = r'(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)'
 LOCKS = {'package-lock.json': 'npm', 'npm-shrinkwrap.json': 'npm', 'pnpm-lock.yaml': 'pnpm', 'yarn.lock': 'yarn', 'bun.lock': 'bun',
          'bun.lockb': 'bun'}
 HASHES = {'sha224': 56, 'sha256': 64, 'sha384': 96, 'sha512': 128}  # Their length as hexadecimal digits, as Corepack writes them.
-INSTALL = {'pnpm': 'pnpm install --frozen-lockfile', 'npm': 'npm ci'}
 BY_HAND = 'or build an image by hand and pass it with --image (handbook/containers.md)'
 RECIPE = '''FROM {base}
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends libatomic1 \\

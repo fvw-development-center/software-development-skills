@@ -1,0 +1,4 @@
+#!/bin/bash
+# The factory inside its container (ADR-056): where the tickets' copies are, and who writes the code.
+export SOFTWARE_FACTORY_COPIES=/factory/copies SOFTWARE_FACTORY_WRITER=builder
+exec python3 -B /usr/local/lib/software-factory/factory "$@"

@@ -1,6 +1,8 @@
 # Factories in containers
 
-Each factory can run in a container of its own, with its own Docker, home, network and Langfuse project, so several can work on different repositories without reaching each other on this machine. On GitHub, [each acts as you](#github-login). The design and its limits are in [ADR-042](../decisions/ADR-042-each-factory-runs-in-its-own-container-and-all-share-one-langfuse.md), which is still a proposal.
+Each project's factory runs in a container of its own, with its own Docker, home, network and Langfuse project, so several can work on different repositories without reaching each other on this machine. On GitHub, [each acts as you](#github-login). The design and its limits are in [ADR-042](../decisions/ADR-042-each-factory-runs-in-its-own-container-and-all-share-one-langfuse.md) and [ADR-056](../decisions/ADR-056-the-program-comes-with-the-container-and-the-builder-is-another-user.md).
+
+These containers hold the new factory, the program `factory` of [ADR-055](../decisions/ADR-055-a-small-program-and-a-deputy-of-the-owner-take-a-ticket-to-its-pull-request.md). The one that `install-software-factory` puts into a project is the first factory, which the new one will replace.
 
 **Not ready for unattended work yet.** `factory-sandbox` makes the containers, connects you to them and gives each factory its logins. There are no backups yet ([#194](https://github.com/fvw-development-center/software-development-skills/issues/194)): push what you want to keep.
 
@@ -21,33 +23,52 @@ src/sandbox/factory-sandbox attach sales bash       # or any command
 src/sandbox/factory-sandbox list
 src/sandbox/factory-sandbox stop sales
 src/sandbox/factory-sandbox start sales
+src/sandbox/factory-sandbox update sales            # this checkout's factory; stop it first
 src/sandbox/factory-sandbox delete sales            # for good, once you type its name
 ```
 
 The first `create` builds the image, which downloads about 1 GB: the harnesses, Herdr, Bun, `gh` and Docker at fixed versions, and the rest, such as Git and Python, from Ubuntu 24.04. `create` also starts this machine's Langfuse and gives the factory a project of its own in it. Then it gives the factory its [model logins](#model-logins) and its [GitHub login](#github-login), and you approve one for Claude Code and one for GitHub in the browser. If one of these last steps fails the factory stays, and `factory-sandbox telemetry sales` or `factory-sandbox login sales` repeats it.
 
-To have your project in it, [bring it](#bring-a-project-in), also as part of `create`. A project that is only on GitHub can be cloned in the factory instead, into a folder of `/factory/work` or of the home, `/factory/home`: only `/factory` survives a new container. Detach from Herdr as usual, and the factory goes on working. After `stop`, a crash or a reboot of the host, use `start`, then `start-software-factory --resume-run RUN_ID` in the project. Containers do not start by themselves with the host.
+To have your project in it, [bring it](#bring-a-project-in), also as part of `create`. A project that is only on GitHub can be cloned in the factory instead, into a folder of `/factory/work`: only `/factory` survives a new container, and only there the factory looks for projects. Detach from Herdr as usual, and the factory goes on working. After `stop`, a crash or a reboot of the host, use `start`, then `factory run TICKET` in the project for each ticket that was under way: it goes on from the last finished step. Containers do not start by themselves with the host.
+
+`update` gives a stopped factory a new container from this checkout. Its data, port and limits stay. The earlier container comes back if the new one does not start; after an update that was killed, `start` or `update` puts it right. What you installed by hand outside `/factory` is gone, so [put it in the image](#add-the-projects-own-tools). For a project with its own tools, add `--project PATH` or `--image IMAGE`.
 
 `delete` removes the container, its network and its data: the clone with everything you have not pushed, the run records, the logins and the Docker data. Its traces stay in Langfuse, and you withdraw its Claude Code token yourself. Its [GitHub login](#github-login) is deleted here but stays valid on GitHub.
 
-Nobody has to trust the project in Claude Code: in a container, each lane's launcher records that for the repository it starts in ([harnesses](harnesses.md#claude-code-lanes)). The project's own `.claude/settings.json`, with its hooks, therefore runs without a question, so put a factory only on repositories you trust with the tokens you give it.
+## Work on a ticket
+
+```sh
+src/sandbox/factory-sandbox attach sales  # then, in a pane of its Herdr:
+cd /factory/work/shop
+factory ready SHOP-T-001                 # checks that a run can start, without any model
+factory allow SHOP-T-001 pull_request    # without it the result stays in the factory
+factory run SHOP-T-001                   # also to go on after an interruption
+factory answer SHOP-T-001 "yes, ..."     # if it has a question; then run it again
+factory status SHOP-T-001
+```
+
+A run goes on when you detach from Herdr. One that you start through `attach sales bash` ends with that terminal.
+
+The project describes itself in a [`factory.json`](factory-json.md). The factory reads it, like the ticket, from the main branch on GitHub. `factory` alone prints all commands.
+
+**Two users work there.** The program, its records and the logins belong to `factory`. The agents that write code, and the project's own commands, run as `builder`, in copies under `/factory/copies`, and cannot open the home of `factory`. This stops mistakes, not an attack: `builder` may use the container's Docker, because tests need it, and could read everything in the container through it. So put a factory only on repositories you trust with the tokens you give it.
 
 The memory and processor limits, and one of 16384 processes, cover the factory and the containers of its tests together. The proxies of your Docker configuration are not passed on, because they may hold a login.
 
 ## Bring a project in
 
 ```sh
-src/sandbox/factory-sandbox create sales --project ~/code/shop    # its image, the factory and the project in it
+src/sandbox/factory-sandbox create sales --project ~/code/shop    # its image, a factory and the project in it
 src/sandbox/factory-sandbox bring sales ~/code/shop               # into a factory that runs
 ```
 
-`bring` copies every local branch and tag with its history, pushed or not, and the factory installed in the project, to `/factory/work/shop`. Without an installed factory it installs this checkout's. Then it sets `origin` if the factory's login can use it, and installs the dependencies from the lock file, which runs the project's own scripts in the container. **It only reads your checkout, and runs nothing of it.** Work there stays yours: `bring` is for the first time, and later changes travel through GitHub.
+`bring` copies every local branch and tag with its history, pushed or not, to `/factory/work/shop`. Then it sets `origin` if the factory's login can use it, and says so if the project has no `factory.json` yet. **It only reads your checkout, and runs nothing of it.** Work there stays yours: `bring` is for the first time, and later changes travel through GitHub.
 
-It names what stays, without contents: uncommitted and untracked files, ignored files such as `.env`, stashes, notes, submodules, local Git settings and the factory's private run records. Copy what the project needs, such as an `.env`, yourself.
+It names what stays, without contents: uncommitted and untracked files, ignored files such as `.env`, stashes, notes, submodules and local Git settings. Each ticket works in fresh copies of what is committed, so an ignored file does not reach it. If the tests need an `.env`, let [`commands.setup`](factory-json.md) write one with values that are only for tests, and never a real login.
 
-**Work under way is not moved.** If a run was not released, or a ticket's delivery is unfinished, `bring` refuses and names it. Finish it there. If you end it there instead, and nobody goes on with it, repeat the command with `--leave-runs`. Each such ticket then waits in the factory until you tell the coordinator to [start it over](../resources/docs/recovery/orphans.md#start-a-ticket-over).
+**Work under way is not moved**, and `bring` does not look for it: tickets start over in the container, from the project's main branch. Finish or give up what the first factory has open before you bring its project.
 
-If the last step fails, the project is there without its dependencies, and the command prints how to repeat that step. A failure before it leaves nothing of the project. Only one project is brought at a time.
+A failure leaves nothing of the project. Only one project is brought at a time.
 
 ## See who waits for you
 
@@ -55,39 +76,39 @@ If the last step fails, the project is there without its dependencies, and the c
 
 | Shows | When |
 |---|---|
-| `waits for you` | an agent asks a question or for an approval. Below the table are its name and the last lines of its screen |
+| `waits for you` | a ticket has a question for you, or an agent asks something. Below the table is the question, or the last lines of the agent's screen |
 | `unknown` | its agents, a project or its records could not be read |
-| `works` | an agent works |
-| `stands still` | nobody works and there is unfinished work. It may be waiting for an answer it asked for in plain text: attach and look |
-| `quiet` | none of these |
+| `works` | a ticket or an agent works |
+| `stands still` | nobody works and a ticket is unfinished. Below the table is the command that goes on with it |
+| `quiet` | none of these. An agent that is idle is named below the table, because it may have asked something in plain text |
 
-`list --brief` leaves the screens out, for a shared screen or a log. It reads and changes nothing in the factory.
+`list --brief` shows neither questions nor screens, for a shared screen or a log. It reads and changes nothing in the factory.
 
 ## Model logins
 
 ```sh
 src/sandbox/factory-sandbox login sales             # all; or one: login sales omp, claude or github
-src/sandbox/factory-sandbox models sales            # allow the models its map names
+src/sandbox/factory-sandbox models sales            # allow the models its projects name
 src/sandbox/factory-sandbox withdrawn               # after you withdrew old Claude Code tokens
 ```
 
 - **OMP** uses this machine's own login, which never enters a container. `factory-sandbox` runs OMP's credential broker and model gateway on `127.0.0.1:3039` and `127.0.0.1:3038`, as services of your systemd session, and forwards the second into each factory over SSH. Each factory has a client of its own there, limited to a list of models.
-- **Claude Code** gets a token of its own per factory, good for a year. You approve it in the browser. It is stored only in the factory, and lanes can read it.
+- **Claude Code** gets a token of its own per factory, good for a year. You approve it in the browser. It is stored only in the factory. The user `builder` does not get it, so the seats that write need `omp`.
 
-The list of models starts as those of the map this checkout ships. When the project's map names others, `start-software-factory` stops and `models` shows them and asks you. It adds only models the gateway offers, and takes none away.
+The list of models starts as those this checkout's factory uses by itself. When a project's `factory.json` names others, `models` shows them and asks you. It adds only models the gateway offers, and takes none away.
 
-`login` replaces a login that expired or may have leaked. For these two it refuses while the factory has agents open, because they would go on with the old one; `stop` and `start` close them. Claude Code has no command to withdraw a token, so do that in the settings of your Claude account. `list` shows the ones that wait, with the date and time you opened the approval, until you confirm with `withdrawn`. An approval you gave up is there too, because only your account shows whether it made a token. If a login is cut just as the factory receives its token, `list` asks you to repeat it before you withdraw any.
+`login` replaces a login that expired or may have leaked. For these two it refuses while the factory works, because its agents would go on with the old one. Claude Code has no command to withdraw a token, so do that in the settings of your Claude account. `list` shows the ones that wait, with the date and time you opened the approval, until you confirm with `withdrawn`. An approval you gave up is there too, because only your account shows whether it made a token. If a login is cut just as the factory receives its token, `list` asks you to repeat it before you withdraw any.
 
-After a reboot of the host, `start` also brings back the gateway and the forward. If OMP lanes stop answering, repeat `start` and see `journalctl --user -u software-factory-gateway`. All factories and the host spend the same subscriptions.
+After a reboot of the host, `start` also brings back the gateway and the forward. If the agents on OMP stop answering, repeat `start` and see `journalctl --user -u software-factory-gateway`. All factories and the host spend the same subscriptions.
 
 ## GitHub login
 
-Each factory has its own login of `gh`, which Git uses too. `factory-sandbox` runs `gh auth login` on this machine, apart from your own login: it shows a code, you type it on the page of GitHub that opens, and nothing else is needed. The login is stored only in the factory, and lanes can read it. If the factory has no `user.name` and `user.email` for its commits, it gets those of your account, with GitHub's address that hides your email.
+Each factory has its own login of `gh`, which Git uses too. `factory-sandbox` runs `gh auth login` on this machine, apart from your own login: it shows a code, you type it on the page of GitHub that opens, and nothing else is needed. The login is stored only in the factory, and only its user `factory` can read it. If the factory has no `user.name` and `user.email` for its commits, it gets those of your account, with GitHub's address that hides your email.
 
 - **It opens every repository your account can write to**, not only the project's. GitHub offers no narrower login of this kind. Where you administer a repository or an organization, it can also change their settings, such as webhooks, invitations and the members of teams. It cannot delete repositories.
-- **It acts as you.** Commits and pull requests carry your name, and GitHub does not let you approve them. What the factory does with it follows [the permissions you gave](operations.md#what-the-factory-may-do-without-asking), but the login itself can merge and push to any branch, so protect `main` with a [ruleset](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/about-rulesets) that does not exempt you. That stops mistakes, not a hostile lane: whoever administers the repository can change the ruleset, and the login can too.
-- **A lane can end every login of `gh` you have, on this machine too**, by asking GitHub to revoke its own, and perhaps by publishing it. If your `gh` stops working, log in again and look at what the factories did.
-- **It cannot push new changes to `.github/workflows`**, only files that are already so in another branch. The factory stops before such a push and names the branch and the files. Push it yourself, and do not give the login more permissions: a factory that can change the checks could weaken the ones that hold it.
+- **It acts as you.** Pull requests carry your name, and GitHub does not let you approve them. The commits of a ticket carry the name `Software Factory`. The program publishes only what you allowed with `factory allow`, but the login itself can merge and push to any branch, so protect `main` with a [ruleset](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/about-rulesets) that does not exempt you. That stops mistakes, not a hostile agent: whoever administers the repository can change the ruleset, and the login can too.
+- **An agent that gets at this login can end every login of `gh` you have, on this machine too**, by asking GitHub to revoke its own, and perhaps by publishing it. If your `gh` stops working, log in again and look at what the factories did.
+- **It cannot push new changes to `.github/workflows`**, only files that are already so in another branch. A ticket may not change `.github/` unless the project's settings allow it, and GitHub refuses the push. Push it yourself, and do not give the login more permissions: a factory that can change the checks could weaken the ones that hold it.
 - **GitHub keeps ten logins of `gh` with the same permissions** for each account. An eleventh ends one that was never used or was used longest ago, which can be that of another factory or, if yours has just these permissions, your own.
 
 `factory-sandbox login sales github` replaces it, also while the factory works, and `delete` deletes it with the factory's data. **Neither ends it on GitHub**, which has no way to end one login of `gh` alone. If one may have leaked, revoke **GitHub CLI** in [your authorized applications](https://github.com/settings/applications). That ends the login of every factory and of `gh` on all your machines, so then log in again in each.
@@ -99,7 +120,7 @@ Each factory has its own login of `gh`, which Git uses too. `factory-sandbox` ru
 - **Node** from `.nvmrc` or `.node-version`, else `engines.node`: an exact version, a major, or major and minor.
 - **pnpm** from `packageManager` in `package.json`, at an exact version. **npm** is the one inside that Node.
 
-This machine downloads both from nodejs.org and the npm registry and checks them against their checksums. Anything else, such as a range, Yarn, or a lock file of pnpm without `packageManager`, is refused with what to change. A project with only npm's lock file needs no declaration.
+This machine downloads both from nodejs.org and the npm registry and checks them against their checksums. Anything else, such as a range, Yarn, or a lock file of pnpm without `packageManager`, is refused with what to change. A project with only npm's lock file needs no `packageManager`, only the version of Node.
 
 For other tools, build an image from the one `factory-sandbox image` names, and pass it to `create`, also with `--project`:
 
@@ -109,7 +130,7 @@ printf 'FROM %s\nRUN apt-get update && apt-get install -y nodejs\n' "$base" | do
 src/sandbox/factory-sandbox create sales --image sales-factory
 ```
 
-Keep the image's entry point and user, and put no credentials in it. A factory keeps the image it was made with; `create` refuses an image built from another version of this checkout's.
+Keep the image's entry point and user, and put no credentials in it. Its `ENV` lines do not reach the tickets, so `export` such settings in a file `/etc/profile.d/NAME.sh`. A factory keeps the image it was made with until you `update` it; `create` refuses an image built from another version of this checkout's.
 
 ## Connect with your own Herdr or SSH
 

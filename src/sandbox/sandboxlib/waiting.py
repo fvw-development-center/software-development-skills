@@ -1,8 +1,8 @@
-"""Which factory waits for its owner, and for what, as seen from this machine (ADR-047)."""
+"""Which factory waits for its owner, and for what, as seen from this machine (ADR-047, ADR-056)."""
 import json
 import re
 
-from .host import AGENTS, SOURCE, Refused, run
+from .host import AGENTS, Refused, run
 
 # What a terminal obeys, and not what it shows. `isprintable` takes the single control characters away.
 CODES = re.compile(r'\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)?|[PX^_][^\x1b]*(?:\x1b\\)?|[ -/]*[0-~])|\x9b[0-?]*[ -/]*[@-~]')
@@ -22,15 +22,16 @@ def _inside(container, *command, input=''):
 
 def _agents(container):
     found = json.loads(_inside(container, 'sh', '-c', AGENTS))['result']['agents']
-    return [dict(state=str(one['agent_status']), pane=str(one['pane_id']), folder=str(one.get('foreground_cwd') or one.get('cwd') or ''),
+    return [dict(state=str(one['agent_status']), pane=str(one['pane_id']),
                  name=str(one.get('name') or one.get('agent')), workspace=str(one.get('workspace_id'))) for one in found]
 
 
-def _signs(container, folders):
-    """What the projects of a factory show, by the reader that `bring` uses. The container needs nothing for it."""
-    program = '\n'.join((SOURCE / path).read_text() for path in ('bin/factorylib/delivery/ticket/runs.py', 'sandbox/sandboxlib/signs.py'))
-    found = json.loads(_inside(container, 'sh', '-c', 'exec python3 -I - "$@" /factory/work/* /factory/home/*', 'sh', *folders, input=program))
-    return {str(project): dict(said) for project, said in found.items()}
+def runs(container):
+    """Every run of a factory as its own program tells it: the ticket, how it stands, and the question that waits. None if it
+    has no such program, as one with the first factory."""
+    said = _inside(container, 'sh', '-c', 'if command -v factory > /dev/null; then exec factory list; else echo null; fi')
+    found = [json.loads(line) for line in said.splitlines()]
+    return None if found == [None] else [{name: str(one[name] or '') for name in ('project', 'ticket', 'stands', 'question')} for one in found]
 
 
 def _screen(container, pane):
@@ -45,30 +46,28 @@ def _named(agent):
     return shown(f"{agent['name']} in workspace {agent['workspace']}")
 
 
-def _details(project, said):
-    return [shown(f'{project}: {line}') for line in (
-        *said['runs'], *(f'{ticket}: {entry["found"][0]}' for ticket, entry in said['tickets'].items()), *said['refused'])]
-
-
-def judge(agents, signs):
+def judge(agents, tickets):
     """What a factory shows, the first that applies, and the details of it. None stands for what could not be read."""
     if agents is None:
         return 'unknown', ['its Herdr does not say which agents are open']
-    blocked = [agent for agent in agents if agent['state'] == 'blocked']
-    working = [agent for agent in agents if agent['state'] == 'working']
-    unclear = [agent for agent in agents if agent['state'] not in ('blocked', 'working', 'idle', 'done')]
-    beside = [f'the state of {_named(agent)} is unknown' for agent in unclear]
-    if blocked:
-        return 'waits for you', []
-    errors = ['its projects could not be read'] if signs is None else [
-        shown(f"{project}: {said['error']}") for project, said in signs.items() if 'error' in said]
-    if errors or unclear and not working:
-        return 'unknown', errors + beside
-    if working:
-        return 'works', beside
-    found = [line for project, said in signs.items() for line in _details(project, said)]
+    if tickets is None:
+        beside = ['its runs could not be read; an older factory needs `factory-sandbox update`']
+    else:
+        beside = [shown(f"{one['ticket']} stands still; go on with `factory run {one['ticket']}` in {one['project']}")
+                  for one in tickets if one['stands'] == 'stands still']
+    states = {agent['state'] for agent in agents}
+    unclear = [f'the state of {_named(agent)} is unknown' for agent in agents if agent['state'] not in ('blocked', 'working', 'idle', 'done')]
+    stands = {one['stands'] for one in tickets or ()}
+    if 'blocked' in states or 'waits for you' in stands:
+        return 'waits for you', beside
+    if tickets is None:
+        return 'unknown', beside + unclear
+    if 'works' in stands or 'working' in states:
+        return 'works', beside + unclear
+    if unclear:
+        return 'unknown', beside + unclear
     idle = [f'{_named(agent)} is idle, and may have asked something' for agent in agents]
-    return ('stands still', found + idle) if found else ('quiet', idle)
+    return 'stands still' if beside else 'quiet', beside + idle
 
 
 def look(container, brief=False):
@@ -77,12 +76,15 @@ def look(container, brief=False):
         agents = _agents(container)
     except (Refused, ValueError, KeyError, TypeError, AttributeError):
         agents = None
-    signs = None
     try:
-        signs = _signs(container, sorted({agent['folder'] for agent in agents or () if agent['folder'].startswith('/')}))
+        tickets = runs(container)
     except (Refused, ValueError, KeyError, TypeError, AttributeError):
-        pass
-    state, details = judge(agents, signs)
+        tickets = None
+    state, details = judge(agents, tickets)
+    for one in tickets or ():
+        if one['stands'] == 'waits for you':
+            details.append(shown(f"{one['ticket']} asks:"))
+            details += [] if brief else [f'    {shown(line)}' for line in one['question'].splitlines() if line.strip()][:LINES]
     for agent in agents or ():
         if agent['state'] == 'blocked':
             details.append(f'{_named(agent)} asks:')

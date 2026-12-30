@@ -67,12 +67,39 @@ class Record:
     def begin(self):
         """Only one program may work on a run."""
         self.held = (self.folder / 'log.jsonl').open('a')
-        try:
-            fcntl.flock(self.held, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError:
-            raise Trouble('this run is already going on in another process') from None
+        for _ in range(10):  # busy() holds it for a moment.
+            try:
+                fcntl.flock(self.held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError:
+                time.sleep(0.05)
+        else:
+            self.held.close()
+            raise Trouble('this run is already going on in another process')
         self._load()  # Another program may have gone on with the run since this one looked.
         self.since = time.time()
+
+    def busy(self):
+        """Whether a program works on this run."""
+        path = self.folder / 'log.jsonl'
+        if not path.exists():
+            return False
+        with path.open() as file:
+            try:
+                fcntl.flock(file, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            except OSError:
+                return True
+        return False
+
+    def stands(self):
+        """What a run does now, in a word, and the question if one waits for the owner."""
+        if self.busy():
+            return 'works', None
+        if self.state.get('waiting'):
+            return 'waits for you', self.state['waiting']['question']
+        if any(ends(given['answer']) for given in self.owner['answers'].values()):
+            return 'stopped', None
+        return ('finished' if self.state.get('ended') else 'stands still'), None
 
     def end(self):
         if self.since:
