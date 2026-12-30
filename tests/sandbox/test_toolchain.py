@@ -78,6 +78,25 @@ class ToolchainTest(unittest.TestCase):
         self.assertEqual(self.image(dict(packageManager='pnpm@10.4.1'), _nvmrc='24.14.1', **{'pnpm-lock.yaml': ''})[0], tag)
         self.assertNotEqual(self.image(dict(packageManager='pnpm@10.4.1'), _nvmrc='26', **{'pnpm-lock.yaml': ''})[0], tag)
 
+    def test_a_pnpm_whose_program_is_a_package_of_its_own_gets_that_one_too(self):
+        at, asked = 'https://registry.npmjs.org/', dict(packageManager='pnpm@12.0.0')
+        exe = '@pnpm/exe.linux-x64'
+        pnpm, native = packed(bin=dict(pnpm='pnpm'), optionalDependencies={exe: '12.0.0'}), packed(name=exe)
+        self.web |= {f'{at}pnpm/12.0.0': self.registered(pnpm), f'{at}pnpm/-/pnpm-12.0.0.tgz': pnpm,
+                     f'{at}{exe}/12.0.0': self.registered(native), f'{at}{exe}/-/exe.linux-x64-12.0.0.tgz': native}
+        self.assertEqual(self.image(asked, _nvmrc='24')[1], 'Node 24.14.1 and pnpm 12.0.0')
+        self.assertEqual((self.built['pnpm.tgz'], self.built['native.tgz']), (pnpm, native))
+        recipe = self.built['Dockerfile'].decode()
+        self.assertLess(recipe.index('mv /opt/pnpm-native/package/pnpm /opt/pnpm/package/pnpm'), recipe.index('ln -s /opt/pnpm/package/pnpm '))
+        self.built, good = None, self.web
+        self.web = {**good, f'{at}{exe}/-/exe.linux-x64-12.0.0.tgz': b'other'}
+        self.refused('exe.linux-x64 12.0.0 is not the file', asked, _nvmrc='24')
+        for other in ({}, {exe: '12.0.1'}):
+            pnpm = packed(bin=dict(pnpm='pnpm'), optionalDependencies=other)
+            self.web = {**good, f'{at}pnpm/12.0.0': self.registered(pnpm), f'{at}pnpm/-/pnpm-12.0.0.tgz': pnpm}
+            with self.subTest(other=other):
+                self.refused('where its program is', asked, _nvmrc='24')
+
     def test_a_major_or_a_minor_is_resolved_and_shown(self):
         for asked, found in (('24', '24.14.1'), ('v24.9', '24.9.0'), ('26.1.0', '26.1.0')):
             with self.subTest(asked=asked):
