@@ -212,6 +212,15 @@ class LandingTest(Play):
             self.again()
             self.says.clear()
 
+    def test_a_test_that_shows_what_was_only_a_remark_before_stops_the_merge(self):
+        self.finds('design-review-1-a', self.finding(proof={'kind': 'quote', 'path': 'docs/architecture/proof.md', 'content': 'Halve a number'}))
+        self.decides('design-review-1-checker', ('design-review-1-a-F1', 'later', 'rare'))
+        self.finds('code-review-1-a', self.finding(title='It goes wrong', proof=self.a_test()))
+        self.decides('code-review-1-checker', ('code-review-1-a-F1', 'same', 'one cause', {'same_as': 'design-review-1-a-F1'}))
+        with self.assertRaisesRegex(Waiting, 'put off: It goes wrong'):
+            self.lands()
+        self.assertEqual(self.merges(), [])
+
     def test_checks_that_never_start_are_a_question_and_a_silent_github_is_waited_for(self):
         self.workflow()
         self.checks = NONE
