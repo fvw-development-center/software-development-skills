@@ -177,7 +177,7 @@ class RunsTest(Play):
         self.assertEqual(len(went), 1)  # The tickets do not depend on Herdr.
 
     def test_the_orchestrator_has_to_ask_for_what_only_the_owner_gives(self):
-        given = desk.command(self.project, SEATS['orchestrator'], 'tickets/', 'an-id', self.root / 'runs', 'auto')
+        given = desk.command(self.project, SEATS['orchestrator'], 'tickets/', 'an-id', self.root / 'runs')
         said = json.loads(given[given.index('--settings') + 1])
         rules = said['permissions']
         asked = [rule[5:-1] for rule in rules['ask']]
@@ -198,13 +198,27 @@ class RunsTest(Play):
         self.assertFalse(set(rules['ask']) & set(rules['allow']))
         self.assertFalse([rule for rule in rules['allow'] if rule.startswith('Bash(git') and '*' in rule])  # --output writes files.
         self.assertIn('Edit(tickets/**)', rules['allow'])
-        self.assertEqual(given[given.index('--permission-mode') + 1], 'auto')
+        self.assertEqual(given[given.index('--permission-mode') + 1], 'manual')
         self.assertEqual(rules['deny'], [f'Edit(/{self.root}/runs/**)'])  # Two slashes begin a path of the machine.
         said = given[given.index('--append-system-prompt') + 1]
         self.assertNotIn('{{', said)
         self.assertIn('at least 80% of them', said)
         self.assertIn('Only a clear yes to this text counts', said)
         self.assertIn('with templates for the notes, near tickets/ or', said)
+
+    def test_in_a_container_nothing_is_asked_about_and_the_owner_s_word_is_enough(self):
+        given = desk.command(self.project, SEATS['orchestrator'], 'tickets/', 'an-id', self.root / 'runs', contained=True)
+        self.assertEqual(given[given.index('--permission-mode') + 1], 'auto')
+        said = json.loads(given[given.index('--settings') + 1])
+        self.assertNotIn('ask', said['permissions'])
+        self.assertEqual(said['permissions']['deny'], [f'Edit(/{self.root}/runs/**)'])
+        self.assertFalse([rule for rule in said['permissions']['allow'] for word in ('allow', 'answer', 'talk', 'drop', 'commit', 'push')
+                          if f' {word}' in rule])  # A rule would let it through without anybody looking at what the owner said.
+        judged = said['autoMode']
+        self.assertEqual({name: texts[0] for name, texts in judged.items()}, dict.fromkeys(('allow', 'soft_deny', 'hard_deny'), '$defaults'))
+        self.assertIn('agreed to in this conversation', judged['allow'][1])
+        self.assertIn('factory allow, answer, talk or drop', judged['soft_deny'][1])
+        self.assertIn(f'{self.root}/runs', judged['hard_deny'][1])
 
     def test_the_orchestrator_opens_once_it_has_a_login_and_goes_on_with_its_conversation(self):
         token, opened = self.root / '.config/software-factory/claude.token', []
