@@ -18,7 +18,7 @@ The first factory had an intake: an agent asks one question at a time, writes do
 
 1. **The orchestrator of the project does the intake.** Its instructions hold the steps: read, ask, write the note, have it confirmed, cut it into tickets, number, hand over.
 2. **The project's own rules and templates come first.** The factory brings no form of its own, only the points that a note needs where a project has none.
-3. **Only a yes to the text itself confirms it.** The question, the owner's words and the date stay in the note. Claude Code still asks the owner before every commit and push, so nothing gets to GitHub that they did not see.
+3. **Only a yes to the text itself confirms it.** The question, the owner's words and the date stay in the note. The orchestrator commits and pushes only after the owner agreed to it in the conversation, so nothing gets to GitHub that they did not see. In a container Claude Code does not ask a second time ([ADR-057](ADR-057-herdr-shows-the-work-and-a-relay-sends-it-to-langfuse.md)).
 4. **No program checks the notes or gives the numbers.** `factory ready` checks what a run needs of a ticket.
 
 ## Alternatives

@@ -17,7 +17,7 @@ With several tickets at once, a ticket that waits for another one waits for its 
 ## Decision
 
 1. **Three permissions, each for one ticket:** `pull_request`, `issues` for what is left, and `merge`, which needs `pull_request`. `factory allow` gives them and `factory forbid` takes them back, also while the ticket runs. Without any of them the result stays in the factory.
-2. **No agent can give itself one.** They are in the run's records, which `builder` cannot open. The orchestrator of a ticket and the readers have no tool to run or write anything. For the project's orchestrator Claude Code asks the owner each time before `factory allow`, and it may forbid without asking.
+2. **No agent can give itself one.** They are in the run's records, which `builder` cannot open. The orchestrator of a ticket and the readers have no tool to run or write anything. The project's orchestrator uses `factory allow` only for what the owner said in their conversation: in a container a model checks that, and elsewhere Claude Code asks the owner each time ([ADR-057](ADR-057-herdr-shows-the-work-and-a-relay-sends-it-to-langfuse.md)). It may forbid without asking.
 3. **The program merges, not an agent,** and only if all of this is true at the same moment:
    - the pull request is at the commit that was read and checked. GitHub gets that commit's name with the merge and refuses any other;
    - this commit is on top of the newest main branch. If that moved, it is taken in and checked first, as in ADR-058. Two tickets of the project never merge at the same moment;
