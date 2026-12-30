@@ -35,7 +35,7 @@ class Ticket:
     def __init__(self, job, folder, home):
         self.job, self.c = job, job.settings
         self.record = record = Record(folder)
-        self.panes = Panes(job.ticket)
+        self.panes = Panes(job.ticket, record.log)
         self.telemetry = Telemetry(home.state.parent, {'ticket': job.ticket, 'project': Path(job.project).name})
         self.start_name = f'refs/factory/{job.ticket.lower()}'
         self.raw = folder / 'tmp'

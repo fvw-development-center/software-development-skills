@@ -6,6 +6,7 @@ import shutil
 import tempfile
 import unittest
 from unittest import mock
+import uuid
 
 from factory.harness import Message, claude, omp
 from factory.place import Place
@@ -37,7 +38,6 @@ if 'breaks' in sys.argv[-1]:
     answer('', stopReason='error', errorMessage='no answer from the service')
 '''
 SUDO = '#!/bin/bash\necho "$1 $2 $3 $4 $5" >> "$CALLS"\nshift 5\nexec "$@"\n'
-SESSION = '0b0c0d0e-0000-4000-8000-000000000001'
 
 
 class HarnessTest(unittest.TestCase):
@@ -55,10 +55,11 @@ class HarnessTest(unittest.TestCase):
                                              'PATH': f'{self.root}/bin:{os.environ["PATH"]}'})
         patch.start()
         self.addCleanup(patch.stop)
+        self.session = str(uuid.uuid4())  # omp() looks for it among all processes, and these tests run side by side.
         self.place, self.shown = Place(self.root / 'raw'), []
 
     def message(self, **more):
-        return Message(**{'step': 's', 'seat': 'x', 'model': 'm', 'effort': 'high', 'session': SESSION, 'text': "it's {this}",
+        return Message(**{'step': 's', 'seat': 'x', 'model': 'm', 'effort': 'high', 'session': self.session, 'text': "it's {this}",
                           'cwd': str(self.root), 'minutes': 1, 'show': self.shown.append, **more})
 
     def calls(self):
@@ -72,7 +73,7 @@ class HarnessTest(unittest.TestCase):
         self.assertEqual(self.shown, ['I look at [2Jit.', '> Read a.py'])
         self.assertIn('--restricted', args)
         self.assertEqual(args[args.index('--tools') + 1], 'Read,Grep,Glob')
-        self.assertEqual(args[-2:], ['--session-id', SESSION])
+        self.assertEqual(args[-2:], ['--session-id', self.session])
         self.assertEqual(claude(self.message(session='fail'), self.place).code, 1)
         with self.assertRaisesRegex(Trouble, 'only reads'):
             claude(self.message(write=True), self.place)
@@ -81,14 +82,14 @@ class HarnessTest(unittest.TestCase):
         kept = self.root / 'home/.claude/projects/p'
         kept.mkdir(parents=True)
         claude(self.message(copy=True), self.place)
-        (kept / f'{SESSION}.jsonl').touch()
+        (kept / f'{self.session}.jsonl').touch()
         claude(self.message(sees=('/runs/x',)), self.place)
         claude(self.message(copy=True), self.place)
         first, second, third = (args for _, args, _ in self.calls())
-        self.assertNotIn(SESSION, first)
-        self.assertEqual(second[-2:], ['--resume', SESSION])
+        self.assertNotIn(self.session, first)
+        self.assertEqual(second[-2:], ['--resume', self.session])
         self.assertEqual(second[second.index('--add-dir') + 1], '/runs/x')
-        self.assertEqual(third[-3:], ['--resume', SESSION, '--fork-session'])
+        self.assertEqual(third[-3:], ['--resume', self.session, '--fork-session'])
 
     def test_omp_starts_then_resumes_and_counts_only_what_is_new(self):
         first, second = omp(self.message(write=True), self.place), omp(self.message(), self.place)
@@ -99,9 +100,9 @@ class HarnessTest(unittest.TestCase):
         self.assertEqual(second.used, first.used)
         (folder, start, given), (_, again, _) = self.calls()
         self.assertEqual((folder, given), (str(self.root), "it's {this}"))
-        self.assertIn(f'--session-id={SESSION}', start)
+        self.assertIn(f'--session-id={self.session}', start)
         self.assertIn('--auto-approve', start)
-        self.assertIn(f'--resume={SESSION}', again)
+        self.assertIn(f'--resume={self.session}', again)
         self.assertNotIn('--auto-approve', again)
         self.assertEqual(again[again.index('--tools') + 1], 'read,grep,glob')
 

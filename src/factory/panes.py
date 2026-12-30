@@ -17,6 +17,7 @@ def herdr(*command):
     with suppress(OSError, ValueError, KeyError, subprocess.SubprocessError):
         done = subprocess.run(['herdr', *command], capture_output=True, text=True, timeout=10)
         return json.loads(done.stdout)['result'] if done.returncode == 0 and done.stdout.strip() else None
+    return None
 
 
 def follow(pane, path):
@@ -35,8 +36,8 @@ def workspaces():
 
 
 class Panes:
-    def __init__(self, ticket):
-        self.ticket, self.on = ticket, bool(os.environ.get(SWITCH))
+    def __init__(self, ticket, tell):
+        self.ticket, self.tell, self.on = ticket, tell, bool(os.environ.get(SWITCH))
         self.id = self.first = None
         self.open, self.lock = [], threading.Lock()
 
@@ -53,19 +54,23 @@ class Panes:
         self.id, self.first = workspace(self._label('works'), progress.parent)
         if self.first:
             follow(self.first, progress)
+        else:
+            self.tell('Herdr does not show this ticket')
 
     def show(self, name, path):
         """A pane beside the progress for an agent that starts. Several stand below each other."""
         if not self.first:
             return None
         with self.lock:
-            beside = ('--direction', 'down', self.open[-1]) if self.open else ('--direction', 'right', self.first)
-            made = herdr('pane', 'split', *beside, '--no-focus')
+            beside, where = (self.open[-1], 'down') if self.open else (self.first, 'right')
+            made = herdr('pane', 'split', beside, '--direction', where, '--no-focus')
             pane = made and made['pane']['pane_id']
             if pane:
                 self.open.append(pane)
                 herdr('pane', 'rename', pane, name)
                 follow(pane, path)
+            else:
+                self.tell(f'Herdr does not show {name}')
             return pane
 
     def close(self, pane):

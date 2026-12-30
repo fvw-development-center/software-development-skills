@@ -33,7 +33,8 @@ elif args[:2] == ['workspace', 'rename']:
 elif args[:2] == ['workspace', 'close']:
     del state['spaces'][args[2]]
 elif args[:2] == ['pane', 'split']:
-    result = dict(pane=dict(pane_id=pane(args[4].split(':')[0])))
+    assert args[3:5] in (['--direction', 'right'], ['--direction', 'down']) and args[2] in state['panes']
+    result = dict(pane=dict(pane_id=pane(args[2].split(':')[0])))
 elif args[:2] == ['pane', 'close']:
     del state['panes'][args[2]]
 else:
@@ -74,14 +75,17 @@ class RunsTest(Play):
         first = [pane for pane, about in herdr['panes'].items() if 'progress.txt' in about['runs']]
         self.assertEqual(list(herdr['panes']), first)  # Every agent's pane went with it.
         names = [said[3] for said in herdr['said'] if said[:2] == ['pane', 'rename']]
-        self.assertEqual(names.count('build.1: builder'), 1)
+        self.assertEqual(sorted(names), sorted(line.split('  ')[-1].removesuffix(' starts') for line in
+                                               (ticket.record.folder / 'progress.txt').read_text().splitlines() if line.endswith(' starts')))
         self.assertIn('build.1: builder, builder', (ticket.raw / 'live/build.1-builder.txt').read_text())
         progress = (ticket.record.folder / 'progress.txt').read_text()
         self.assertIn('WAITING FOR THE OWNER\n                  question Up or down?', progress)
 
     def test_a_herdr_that_does_not_answer_changes_nothing(self):
         (self.root / 'bin/herdr').write_text('#!/bin/sh\nexit 1\n')
-        self.assertEqual(self.play().record.stands()[0], 'finished')
+        ticket = self.play()
+        self.assertEqual(ticket.record.stands()[0], 'finished')
+        self.assertIn('Herdr does not show this ticket', (ticket.record.folder / 'progress.txt').read_text())
 
     def test_a_ticket_goes_on_by_itself_and_what_became_of_it_is_told_once(self):
         self.settings['commands']['full'] = 'false'
