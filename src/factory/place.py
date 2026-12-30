@@ -23,17 +23,23 @@ class Done:
         return self.out + self.err
 
 
-def below(process):
-    """Every process that comes from one, whoever runs it."""
-    parents = {}
+def working():
+    """Every process of this machine that has not ended: its number, its parent, and when it started, which tells it from a
+    later one with the same number."""
+    found = {}
     for stat in Path('/proc').glob('[0-9]*/stat'):
         with suppress(OSError):
-            state, parent = stat.read_text().rpartition(')')[2].split()[:2]
-            if state != 'Z':  # One that has ended, and that nobody has asked about yet.
-                parents[int(stat.parent.name)] = int(parent)
-    found, new = set(), {process}
-    while new := {one for one, parent in parents.items() if parent in new} - found:
-        found |= new
+            about = stat.read_text().rpartition(')')[2].split()
+            if about[0] != 'Z':  # One that has ended, and that nobody has asked about yet.
+                found[int(stat.parent.name)] = int(about[1]), about[19]
+    return found
+
+
+def below(*processes):
+    """Every process that comes from these, whoever runs it, with its start."""
+    every, found, new = working(), {}, set(processes)
+    while new := {one for one, (parent, _) in every.items() if parent in new and one not in found}:
+        found.update({one: every[one][1] for one in new})
     return found
 
 
@@ -90,13 +96,17 @@ class Place:
 
     def end_all(self):
         """End the agents and commands that this program started."""
+        known = {}  # One whose parent has ended is not below this program any more.
         for how, patience in (('TERM', 5), ('KILL', 1)):
+            known.update(below(os.getpid(), *known))
             until = time.monotonic() + patience
-            asked = ['sh', '-c', f'kill -s {how} "$@" 2> /dev/null', 'sh', *map(str, below(os.getpid()))]
+            asked = ['sh', '-c', f'kill -s {how} "$@" 2> /dev/null', 'sh', *map(str, known)]
             for command in (asked, ['sudo', '-n', '-u', self.user, '--', *asked]) if self.user else (asked,):
                 subprocess.run(command, capture_output=True)
-            while below(os.getpid()) and time.monotonic() < until:
+            while known and time.monotonic() < until:
                 time.sleep(0.05)
+                every = working()
+                known = {one: start for one, start in known.items() if every.get(one, (0, ''))[1] == start}
 
     def output(self, command, cwd):
         """The bytes a command prints."""

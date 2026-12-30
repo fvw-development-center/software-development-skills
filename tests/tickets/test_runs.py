@@ -3,13 +3,14 @@ from contextlib import suppress
 import json
 import os
 from pathlib import Path
+import subprocess
 import sys
 from unittest import mock
 import unittest
 
 from factory import desk, runs
 from factory.__main__ import main
-from factory.place import below
+from factory.place import Place, below, working
 from factory.record import GOING, Trouble, Waiting
 from factory.settings import SEATS, Home
 from support.ticket_play import Play
@@ -125,9 +126,35 @@ class RunsTest(Play):
         self.assertFalse((folder / GOING).exists())
         self.assertIn('STOPPED, it can go on later', (folder / 'progress.txt').read_text())
         self.assertEqual(runs.Record(folder).stands()[0], 'stands still')
+        ended = runs.Record(folder)
+        ended.state['done']['pull-request'] = 'a link'
+        ended.save()
+        (folder / 'job.json').write_text('{"branch": "factory/toy-t-001", "title": "Halve numbers"}')
+        self.assertEqual(main(['wait'], self.project), 0)
         self.assertEqual(main(['drop', 'toy-t-001'], self.project), 0)
+        self.assertIn('delete the branch factory/toy-t-001', self.said()[-1])
         self.assertEqual(list(runs.listed(Home.here())), [])
         self.assertTrue(next((folder.parent / 'given-up').glob('toy-t-001-*/progress.txt')).exists())
+
+    def test_a_new_run_of_a_ticket_is_news_although_the_one_before_ended_the_same_way(self):
+        self.settings['commands']['full'] = 'false'
+        self.commit()
+        for _ in range(2):
+            self.assertEqual(main(['run', 'toy-t-001'], self.project), 1)
+            self.assertEqual(main(['wait'], self.project), 0)
+            self.assertEqual(json.loads(self.said()[-1])['last']['step'], 'TROUBLE')
+            self.assertEqual(main(['drop', 'toy-t-001'], self.project), 0)
+
+    def test_what_an_agent_started_ends_with_it_even_if_it_does_not_want_to(self):
+        inner = f'{sys.executable} -c "import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); print(1, flush=True); time.sleep(300)"'
+        agent = subprocess.Popen(['bash', '-c', f'{inner} & wait'], stdout=subprocess.PIPE, text=True)
+        self.addCleanup(agent.stdout.close)
+        agent.stdout.readline()
+        both = below(os.getpid())
+        self.assertEqual(len(both), 2)
+        Place(self.root).end_all()
+        agent.wait()
+        self.assertFalse(both.items() & {one: start for one, (_, start) in working().items()}.items())
 
     def test_a_start_of_the_container_opens_the_orchestrators_and_goes_on_with_what_was_cut_off(self):
         self.play()

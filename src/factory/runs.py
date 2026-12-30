@@ -82,10 +82,13 @@ def drop(folder, ticket):
     """Give a run up. Its records are set aside, and another start begins at the beginning, with the ticket as it is then."""
     if Record(folder).busy():
         raise Trouble(f'{ticket} goes on; stop it first')
-    aside = folder.parent / 'given-up' / f'{folder.name}-{datetime.now():%Y%m%d-%H%M%S}'
+    branch = Record(folder).state['done'].get('pull-request') and json.loads((folder / 'job.json').read_text())['branch']
+    aside = folder.parent / 'given-up' / f'{folder.name}-{datetime.now():%Y%m%d-%H%M%S-%f}'
     aside.parent.mkdir(exist_ok=True)
     folder.rename(aside)
-    print(f'{ticket} has no run any more. Its records are in {aside}')
+    print(f'{ticket} has no run any more. Its records are in {aside}' + (
+        f'\nIts pull request is still there. Close it and delete the branch {branch} on GitHub before another run ends, or '
+        'that cannot publish. What was allowed has to be allowed again.' if branch else ''))
 
 
 def wait(home, project, pause=2):
@@ -102,7 +105,8 @@ def wait(home, project, pause=2):
             if stands != 'works':
                 now[about['ticket']] = {'stands': stands, 'question': question, 'last': (lines or [{}])[-1], 'run': str(folder),
                                         'lines': len(lines)}
-        seen = {ticket: [one['stands'], one.pop('lines'), one['run']] for ticket, one in now.items()}
+        # Another run of the ticket, after one was given up, has a folder of the same name.
+        seen = {ticket: [one['stands'], one.pop('lines'), Path(one['run'], 'project').stat().st_mtime_ns] for ticket, one in now.items()}
         if news := [ticket for ticket in now if told.get(ticket) != seen[ticket]]:
             path.write_text(json.dumps(seen))
             for ticket in news:
