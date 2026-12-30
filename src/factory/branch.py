@@ -45,6 +45,9 @@ class Branch:
         changed = git(self.job.project, '-c', 'core.quotePath=false', 'diff', '--name-only', '--no-renames', self.job.start, commit)
         if files is None or {*files} & {*changed.splitlines()}:
             return commit
+        if self.job.file in git(self.job.project, '-c', 'core.quotePath=false', 'diff', '--name-only', '--no-renames', '--diff-filter=D',
+                                self.job.start, commit).splitlines():
+            raise Trouble(f'{self.job.file} is not on {self.job.settings.base} any more. Give it its old name again, or give the run up')
         before, now = (wording(git(self.job.project, 'show', f'{one}:{self.job.file}')).split() for one in (self.job.start, commit))
         return commit if before != now else None
 

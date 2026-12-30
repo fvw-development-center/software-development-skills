@@ -1,6 +1,5 @@
 """Many tickets of one project at the same time (ADR-058)."""
 from contextlib import nullcontext
-from contextlib import nullcontext
 import json
 import shutil
 import time
@@ -157,6 +156,16 @@ class ManyTest(Play):
                 self.assertEqual('build.1' in self.calls, not asked)
             self.calls.clear()
             shutil.rmtree(self.root / 'runs/toy/toy-t-001')
+
+    def test_a_ticket_whose_file_has_another_name_says_so(self):
+        does = self.agent
+
+        def moves(message, place):
+            if message.step == 'design.1':
+                sh('git mv tickets/TOY-T-001-halve.md tickets/TOY-T-001-half.md && git commit -qm moved', self.project)
+            return does(message, place)
+        with mock.patch.dict(HARNESSES, claude=moves), self.assertRaisesRegex(Trouble, 'Give it its old name again'):
+            self.play()
 
     def test_what_a_correction_changes_is_claimed_too(self):
         self.finds('code-review-1-a', self.finding(proof=self.a_test()))
