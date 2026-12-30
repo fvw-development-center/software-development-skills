@@ -364,7 +364,8 @@ def started(name):
     try:
         logins.resume(name)
     except Refused as reason:
-        raise Refused(f'{name} runs, but OMP cannot work in it: {reason}') from None
+        raise Refused(f'{name} runs, but OMP cannot work in it, so nothing goes on there: {reason}. Then repeat '
+                      f'`factory-sandbox start {name}`') from None
     said = goes_on(container_of(name)['Id'])
     return f'{said}\n{name} runs. Open it with `factory-sandbox attach {name}`'.strip()
 

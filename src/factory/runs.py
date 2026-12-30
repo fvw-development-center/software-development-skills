@@ -1,6 +1,10 @@
 """Tickets that go on by themselves, beside whoever started them (ADR-057)."""
+from contextlib import suppress
+from datetime import datetime
 import json
+import os
 from pathlib import Path
+import signal
 import subprocess
 import sys
 import time
@@ -18,24 +22,70 @@ def listed(home):
 
 
 def go_on(folder, project, ticket):
-    """A run in a process of its own. Whoever starts it may end. What it prints is in progress.txt, except its last words."""
+    """A run in a process of its own. Whoever starts it may end. What it prints is in progress.txt, except its last words.
+    Says whether it goes on; what goes wrong later is for wait()."""
+    folder.mkdir(parents=True, exist_ok=True)
     with (folder / 'out.txt').open('w') as out:
         run = subprocess.Popen([sys.executable, '-B', str(Path(__file__).parent), 'run', ticket], cwd=project,
                                stdin=subprocess.DEVNULL, stdout=out, stderr=out, start_new_session=True)
     while run.poll() is None and not Record(folder).busy():
         time.sleep(0.05)
+    if run.poll() == 1:
+        print(f'{ticket} does not go on: {(folder / "out.txt").read_text().strip()[-600:]}')
+        return False
+    print(f'{ticket} goes on by itself')
+    return True
 
 
 def start(home, project, tickets):
     # All of them first, so that a wrong name starts none.
-    jobs = [open_job(home, project, ticket) for ticket in tickets]
+    jobs = [open_job(home, project, ticket, claim=False) for ticket in tickets]
+    ways = []
     for job in jobs:
         folder = home.folder(job.project, job.ticket)
-        if Record(folder).busy():
+        if folder.exists() and Record(folder).busy():
             print(f'{job.ticket} is going on already')
-            continue
-        go_on(folder, job.project, job.ticket)
-        print(f'{job.ticket} goes on by itself')
+        else:
+            ways.append(go_on(folder, job.project, job.ticket))
+    if not all(ways):
+        raise Trouble('not every ticket goes on')
+
+
+def held(home, project, ticket):
+    """The folder of a run that is there."""
+    folder = home.folder(project, ticket)
+    if folder.parent != home.state / Path(project).name or not (folder / 'project').exists():
+        raise Trouble(f'{ticket} has no run in {Path(project).name}')
+    return folder, ticket.upper()
+
+
+def stop(folder, ticket, patience=60):
+    """End the program of a run and its agents. It stands still then, and goes on from its last finished step if it is started."""
+    record, going, until, asked = Record(folder), folder / GOING, time.monotonic() + patience, False
+    while record.busy():
+        if not asked and going.exists():
+            number = int(going.read_text())
+            with suppress(OSError):
+                # The number of a program that was cut off could belong to another one by now.
+                words = Path(f'/proc/{number}/cmdline').read_text().upper().split('\0')
+                if words[-3:-1] == ['RUN', ticket]:
+                    os.kill(number, signal.SIGTERM)
+                    asked = True
+        if time.monotonic() > until:
+            raise Trouble(f'{ticket} did not end; see its progress.txt')
+        time.sleep(0.05)
+    going.unlink(missing_ok=True)
+    print(f'{ticket} does not go on. factory start {ticket} goes on with it, factory drop {ticket} gives this run up')
+
+
+def drop(folder, ticket):
+    """Give a run up. Its records are set aside, and another start begins at the beginning, with the ticket as it is then."""
+    if Record(folder).busy():
+        raise Trouble(f'{ticket} goes on; stop it first')
+    aside = folder.parent / 'given-up' / f'{folder.name}-{datetime.now():%Y%m%d-%H%M%S}'
+    aside.parent.mkdir(exist_ok=True)
+    folder.rename(aside)
+    print(f'{ticket} has no run any more. Its records are in {aside}')
 
 
 def wait(home, project, pause=2):
@@ -47,16 +97,16 @@ def wait(home, project, pause=2):
             if about['project'] != str(project):
                 continue
             record = Record(folder)
-            (stands, question), last = record.stands(), record.lines()[-1:]
+            (stands, question), lines = record.stands(), record.lines()
             works = works or stands == 'works'
             if stands != 'works':
-                now[about['ticket']] = (stands, question, last[0] if last else {}, folder)
-        news = {ticket: one for ticket, one in now.items() if told.get(ticket) != [one[0], one[2].get('at')]}
-        if news:
-            path.write_text(json.dumps({ticket: [one[0], one[2].get('at')] for ticket, one in now.items()}))
-            for ticket, (stands, question, last, folder) in news.items():
-                print(json.dumps({'ticket': ticket, 'stands': stands, 'question': question, 'last': last, 'run': str(folder)},
-                                 ensure_ascii=False))
+                now[about['ticket']] = {'stands': stands, 'question': question, 'last': (lines or [{}])[-1], 'run': str(folder),
+                                        'lines': len(lines)}
+        seen = {ticket: [one['stands'], one.pop('lines'), one['run']] for ticket, one in now.items()}
+        if news := [ticket for ticket in now if told.get(ticket) != seen[ticket]]:
+            path.write_text(json.dumps(seen))
+            for ticket in news:
+                print(json.dumps({'ticket': ticket, **now[ticket]}, ensure_ascii=False))
             return
         if not works:
             print('No ticket goes on, and there is nothing new.')
@@ -65,16 +115,16 @@ def wait(home, project, pause=2):
 
 
 def up(home, work):
-    """After a start of the container: a place for the orchestrator of each project, and every run that was cut off goes on."""
+    """After a start of the container: every run that was cut off goes on, and each project has a place for its orchestrator."""
+    ways = [go_on(folder, about['project'], about['ticket']) for folder, about in home.runs()
+            if (folder / GOING).exists() and not Record(folder).busy()]
     there = workspaces().values()
     for project in sorted(path.parent for path in Path(work).glob('*/.git')):
         label = f'{project.name}: orchestrator'
         if label not in there:
             _, pane = workspace(label, project)
             if not pane:
-                raise Trouble('Herdr makes no workspace')
+                raise Trouble('Herdr makes no workspace for the orchestrator')
             herdr('pane', 'run', pane, 'factory desk')
-    for folder, about in home.runs():
-        if (folder / GOING).exists() and not Record(folder).busy():
-            go_on(folder, about['project'], about['ticket'])
-            print(f'{about["ticket"]} goes on')
+    if not all(ways):
+        raise Trouble('not every ticket goes on')

@@ -192,8 +192,8 @@ def omp_models(folder=None):
     return sorted({seat['model'] for seat in seats.values() if seat['harness'] == 'omp'})
 
 
-def open_job(home, project, ticket, start=True):
-    """The job of a ticket: as its run keeps it, or a new one from the project's base branch."""
+def open_job(home, project, ticket, start=True, claim=True):
+    """The job of a ticket: as its run keeps it, or a new one from the project's base branch. Without claim nothing is kept."""
     if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9-]{0,60}', ticket):
         raise Trouble(f'{ticket!r} is not the id of a ticket')
     project, ticket = Path(git(project, 'rev-parse', '--show-toplevel').strip()), ticket.upper()
@@ -207,8 +207,9 @@ def open_job(home, project, ticket, start=True):
     if not start:
         raise Trouble(f'{ticket} has no run in {project.name}; factory run {ticket} starts one')
     job = new_job(home, project, ticket)
-    owner.parent.mkdir(parents=True, exist_ok=True)
-    owner.write_text(str(project))
+    if claim:
+        owner.parent.mkdir(parents=True, exist_ok=True)
+        owner.write_text(str(project))
     return job
 
 

@@ -1,12 +1,15 @@
 """Tickets that go on by themselves, their panes in Herdr, and the orchestrator that the owner talks to (ADR-057)."""
+from contextlib import suppress
 import json
 import os
+from pathlib import Path
 import sys
 from unittest import mock
 import unittest
 
 from factory import desk, runs
 from factory.__main__ import main
+from factory.place import below
 from factory.record import GOING, Trouble, Waiting
 from factory.settings import SEATS, Home
 from support.ticket_play import Play
@@ -91,18 +94,45 @@ class RunsTest(Play):
         self.settings['commands']['full'] = 'false'
         self.commit()
         self.assertEqual(main(['start', 'toy-t-001', 'toy-t-009'], self.project), 1)  # A wrong name starts none.
-        self.assertFalse((self.root / 'runs/toy/toy-t-001/log.jsonl').exists())
+        self.assertFalse((self.root / 'runs/toy/toy-t-001').exists())
         self.assertEqual(main(['start', 'toy-t-001'], self.project), 0)
         self.assertEqual(main(['wait'], self.project), 0)
         told = json.loads(self.said()[-1])
         self.assertEqual((told['ticket'], told['stands'], told['last']['step']), ('TOY-T-001', 'stands still', 'TROUBLE'))
         self.assertEqual(main(['wait'], self.project), 0)
         self.assertIn('nothing new', self.said()[-1])
+        self.settings['base'] = 'gone'
+        (self.project / 'factory.json').write_text(json.dumps(self.settings))
+        self.assertEqual(main(['start', 'toy-t-001'], self.project), 1)
+        self.assertIn('no branch gone', self.said()[-1])
+
+    def test_a_ticket_can_be_stopped_with_its_agents_and_goes_on_later_or_begins_again(self):
+        self.settings['commands']['full'] = f'sleep 300; touch {self.root}/survived'
+        self.commit()
+        self.assertEqual(main(['stop', 'toy-t-001'], self.project), 1)
+        self.assertEqual(main(['start', 'toy-t-001'], self.project), 0)
+        folder = self.root / 'runs/toy/toy-t-001'
+        self.assertEqual(main(['drop', 'toy-t-001'], self.project), 1)  # Not while it goes on.
+        while not (number := (folder / GOING).read_text() if (folder / GOING).exists() else '') or not below(int(number)):
+            pass
+        started = below(int(number))
+        self.assertEqual(main(['stop', 'toy-t-001'], self.project), 0)
+        left = []
+        for one in started:
+            with suppress(OSError):
+                left += [line for line in [Path(f'/proc/{one}/cmdline').read_text()] if line]  # Empty once it has ended.
+        self.assertEqual(left, [])
+        self.assertFalse((folder / GOING).exists())
+        self.assertIn('STOPPED, it can go on later', (folder / 'progress.txt').read_text())
+        self.assertEqual(runs.Record(folder).stands()[0], 'stands still')
+        self.assertEqual(main(['drop', 'toy-t-001'], self.project), 0)
+        self.assertEqual(list(runs.listed(Home.here())), [])
+        self.assertTrue(next((folder.parent / 'given-up').glob('toy-t-001-*/progress.txt')).exists())
 
     def test_a_start_of_the_container_opens_the_orchestrators_and_goes_on_with_what_was_cut_off(self):
         self.play()
         folder, went = self.root / 'runs/toy/toy-t-001', []
-        with mock.patch.object(runs, 'go_on', lambda *run: went.append(run)):
+        with mock.patch.object(runs, 'go_on', lambda *run: went.append(run) or True):
             for _ in range(2):
                 runs.up(Home.here(), self.root)
             self.assertEqual(went, [])  # It ended by itself.
@@ -113,14 +143,18 @@ class RunsTest(Play):
         self.assertEqual(list(spaces.values()).count('toy: orchestrator'), 1)
         self.assertIn('factory desk', [pane['runs'] for pane in self.herdr()['panes'].values()])
         (self.root / 'bin/herdr').write_text('#!/bin/sh\nexit 1\n')
-        with self.assertRaisesRegex(Trouble, 'no workspace'):
+        went.clear()
+        with mock.patch.object(runs, 'go_on', lambda *run: went.append(run)), self.assertRaisesRegex(Trouble, 'no workspace'):
             runs.up(Home.here(), self.root)
+        self.assertEqual(len(went), 1)  # The tickets do not depend on Herdr.
 
     def test_the_orchestrator_has_to_ask_for_what_only_the_owner_gives(self):
         given = desk.command(self.project, SEATS['orchestrator'], 'tickets/', 'an-id', self.root / 'runs')
         rules = json.loads(given[given.index('--settings') + 1])['permissions']
-        self.assertEqual(rules['ask'], ['Bash(factory allow *)', 'Bash(factory answer *)'])
-        self.assertFalse([rule for rule in rules['allow'] if 'allow' in rule or 'answer' in rule or 'push' in rule])
+        for only in ('factory allow *', 'factory answer *', 'factory talk *', 'factory drop *', 'git push', 'git push *'):
+            self.assertIn(f'Bash({only})', rules['ask'])
+        self.assertFalse(set(rules['ask']) & set(rules['allow']))
+        self.assertFalse([rule for rule in rules['allow'] if rule.startswith('Bash(git') and '*' in rule])  # --output writes files.
         self.assertIn('Edit(tickets/**)', rules['allow'])
         self.assertEqual(given[given.index('--permission-mode') + 1], 'manual')
         said = given[given.index('--append-system-prompt') + 1]

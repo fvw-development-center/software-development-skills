@@ -5,7 +5,10 @@
   factory run TICKET               the same for one ticket, here in this terminal
   factory wait                     until a ticket finishes, breaks off or has a question
   factory status TICKET            where it is and what it used
-  factory talk TICKET TEXT         ask its orchestrator something, or tell it something; also while the run goes on
+  factory stop TICKET              it does not go on now; start goes on with it from its last finished step
+  factory drop TICKET              give the run up; its records are set aside, and start begins at the beginning
+  factory talk TICKET TEXT         what the owner says to its orchestrator, which counts it as theirs; also while it goes on
+  factory ask TICKET TEXT          a question to its orchestrator from somebody else
   factory answer TICKET TEXT       the owner's answer to a question that waits; then run again
   factory allow TICKET WHAT...     what may be published: pull_request, issues; also while the run goes on
   factory list                     every run of this machine and how it stands, one JSON object on each line
@@ -16,7 +19,9 @@
 Run it in the project's checkout. It ends with 0 when the ticket is ready, 1 when something outside the ticket broke (run
 it again), 2 when it was called wrongly, 3 when it waits for the owner and 4 when the owner stopped it."""
 import json
+import os
 from pathlib import Path
+import signal
 import sys
 
 if not __package__:
@@ -28,10 +33,26 @@ from factory.record import Stopped, Trouble, Waiting  # noqa: E402
 from factory.settings import Home, git, omp_models, open_job  # noqa: E402
 from factory.ticket import Ticket  # noqa: E402
 
-COMMANDS = {'ready': False, 'run': False, 'status': False, 'talk': True, 'answer': True, 'allow': True}
+COMMANDS = {'ready': False, 'run': False, 'status': False, 'talk': True, 'ask': True, 'answer': True, 'allow': True}
 STARTS = ('ready', 'run', 'allow')  # The others are about a run that is there.
 PUBLISHED = {'pull_request', 'issues'}
 WORK = '/factory/work'  # the projects of a container
+
+
+def top(project):
+    return Path(git(project, 'rev-parse', '--show-toplevel').strip())
+
+
+def carry(ticket):
+    """The whole run, which `factory stop` may end at any point."""
+    def stopped(*_):
+        ticket.stop()
+        os._exit(0)
+    earlier = signal.signal(signal.SIGTERM, stopped)
+    try:
+        ticket.run()
+    finally:
+        signal.signal(signal.SIGTERM, earlier)
 
 
 def beside(command, names, home, project):
@@ -46,8 +67,9 @@ def beside(command, names, home, project):
     elif command == 'start' and names:
         runs.start(home, project, names)
     elif command in ('wait', 'desk') and not names:
-        root = Path(git(project, 'rev-parse', '--show-toplevel').strip())
-        runs.wait(home, root) if command == 'wait' else desk(home, root)
+        {'wait': runs.wait, 'desk': desk}[command](home, top(project))
+    elif command in ('stop', 'drop') and len(names) == 1:
+        {'stop': runs.stop, 'drop': runs.drop}[command](*runs.held(home, top(project), names[0]))
     else:
         return False
     return True
@@ -72,8 +94,8 @@ def main(argv, project='.'):
         ticket = Ticket(job, home.folder(job.project, job.ticket), home)
         if command == 'status':
             print(json.dumps(ticket.status(), indent=1, ensure_ascii=False))
-        elif command == 'talk':
-            print(ticket.orchestrator.talk(text))
+        elif command in ('talk', 'ask'):
+            print(ticket.orchestrator.talk(text, owner=command == 'talk'))
         elif command == 'allow':
             ticket.record.allow(argv[2:])
         else:
@@ -83,10 +105,10 @@ def main(argv, project='.'):
             elif command == 'ready':
                 ticket.record.once('ready', ticket.ready)
             else:
-                ticket.run()
+                carry(ticket)
     except Waiting as question:
         print(f'\nThe owner has to answer:\n{question}\n\n{ticket.record.ways()}\n'
-              f'Then: factory answer {name} "..." and factory run {name}.')
+              f'Then: factory answer {name} "..." and factory start {name}.')
         return 3
     except Stopped as why:
         ticket.record.log('STOPPED', why=str(why))

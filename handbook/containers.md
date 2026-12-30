@@ -37,9 +37,9 @@ To have your project in it, [bring it](#bring-a-project-in), also as part of `cr
 
 ## Work on a ticket
 
-`factory-sandbox attach sales` opens its Herdr. Each project has a workspace there, such as **shop: orchestrator**, with an agent that you talk to. It writes tickets with you, starts the ones you name, tells you when one is finished or has a question, and knows the records of all of them. The first time, Claude Code asks whether you trust the project's folder.
+`factory-sandbox attach sales` opens its Herdr. Each project has a workspace there, such as **shop: orchestrator**, with an agent that you talk to. It writes tickets with you, starts the ones you name, tells you when one is finished or has a question, and knows the records of all of them. The first time, Claude Code shows its own first screens there and then asks whether you trust the project's folder; choose **Yes**, because Enter alone answers no. For a project that you cloned there by hand, open it with `factory up`.
 
-It may start tickets and read their records by itself. **For anything that you have to decide it asks each time**: to publish a result, to pass on your answer to a ticket, to commit or push.
+It may start and stop tickets and read their records by itself. **For anything that you have to decide it asks each time**: to publish a result, to pass on what you say to a ticket, to give a run up, to commit or push.
 
 Each ticket that runs has a workspace of its own, such as **SHOP-T-001: works**: on the left its progress, and beside it a pane for every agent at work, which closes when the agent is done. These panes only show the work. Closing one stops nothing, and what you type there reaches nobody. To tell a ticket something, tell your orchestrator.
 
@@ -52,6 +52,8 @@ factory allow SHOP-T-001 pull_request    # without it the result stays in the fa
 factory start SHOP-T-001                 # also to go on after an interruption
 factory answer SHOP-T-001 "yes, ..."     # if it has a question; then start it again
 factory talk SHOP-T-001 "..."            # ask its own orchestrator, or tell it something
+factory stop SHOP-T-001                  # it does not go on now, but can later
+factory drop SHOP-T-001                  # give the run up, such as after you changed the ticket
 factory status SHOP-T-001
 factory desk                             # opens your orchestrator again after you closed it
 ```
@@ -70,7 +72,7 @@ Each factory sends what its agents do to a project of its own in this machine's 
 
 If Langfuse does not answer, the ticket goes on. `factory status` and the ticket's report say how much is missing there. The program counts tokens by itself too, so that number is always complete.
 
-Langfuse adds what Claude Code writes to its cache to what it read, so its count for Claude is higher than the one in `factory status`.
+Input, output and cached input are the same in both. Langfuse's *total* and cost for Claude are too high, because it counts what Claude Code writes to its cache twice.
 
 ## Bring a project in
 

@@ -16,10 +16,11 @@ from .record import Trouble
 from .settings import SEATS, Settings, newest
 from .telemetry import Telemetry
 
-FREE = ['Bash(factory ready *)', 'Bash(factory start *)', 'Bash(factory wait)', 'Bash(factory list)', 'Bash(factory status *)',
-        'Bash(factory talk *)', 'Bash(git status *)', 'Bash(git log *)', 'Bash(git diff *)', 'Bash(git show *)',
-        'Bash(git fetch)', 'Bash(git pull --ff-only)']
-OWNER = ['Bash(factory allow *)', 'Bash(factory answer *)']
+# Git commands that only read are free without a rule, and a rule for them would also allow writing a file with --output.
+FREE = ['Bash(factory ready *)', 'Bash(factory start *)', 'Bash(factory stop *)', 'Bash(factory wait)', 'Bash(factory list)',
+        'Bash(factory status *)', 'Bash(factory ask *)', 'Bash(git fetch)', 'Bash(git pull --ff-only)']
+OWNER = ['Bash(factory allow *)', 'Bash(factory answer *)', 'Bash(factory talk *)', 'Bash(factory drop *)', 'Bash(git commit *)',
+         'Bash(git push)', 'Bash(git push *)', 'Bash(gh *)']
 TOOLS = 'Bash,Read,Grep,Glob,Edit,Write'
 HELLO = ('The container or this conversation has just been started. See with `factory list` how the tickets stand, let '
          '`factory wait` run in the background if one of them goes on, and tell me in one or two sentences how things are.')

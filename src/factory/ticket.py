@@ -2,6 +2,7 @@
 
 The program moves the ticket and runs every check. Agents write, review and judge. Where the program may not decide, it
 asks the orchestrator, which follows the whole ticket and decides for the owner."""
+import os
 from pathlib import Path
 import re
 import shutil
@@ -94,13 +95,20 @@ class Ticket:
         """The whole ticket. A finished one publishes what the owner allowed since."""
         state = self.record.state
         state['ended'] = False
-        (self.record.folder / GOING).touch()
+        (self.record.folder / GOING).write_text(str(os.getpid()))
         self.panes.begin(self.record.folder / 'progress.txt')
         if not state.get('traced'):
             self.telemetry.head(state['run'], self.job.ticket, self.job.title)
             state['traced'] = True
         self.work()
         state['ended'] = True
+
+    def stop(self):
+        """The owner does not want it to go on now. What its agents did since the last finished step is lost."""
+        self.place.end_all()
+        self.record.log('STOPPED, it can go on later')
+        self.end()
+        self.place.end_all()  # Whatever started in between.
 
     def end(self):
         """This program is done with it, for now or for good."""
@@ -250,7 +258,7 @@ class Ticket:
             kinds[f.get('decision')] = kinds.get(f.get('decision'), 0) + 1
         return {'ticket': self.job.ticket, 'minutes': round(state['minutes']), 'steps_done': len(state['done']),
                 'decided_for_the_owner': len(state.get('decided', [])), 'waiting': state.get('waiting'), 'findings': kinds,
-                'planted_bugs_noticed': state.get('score'), 'tokens': state['tokens'],
+                'planted_bugs_noticed': state.get('score'), 'tokens': self.record.tokens(),
                 'allowed': self.record.owner['allowed'], 'missing_in_langfuse': state.get('missing', 0), 'last': lines[-1] if lines else None}
 
 

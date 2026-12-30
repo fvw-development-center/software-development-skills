@@ -77,7 +77,7 @@ class Heard:
         try:
             event = json.loads(line)
             self.event(event.get('type'), event)
-        except (ValueError, AttributeError, TypeError):  # Something else that was printed there.
+        except (ValueError, LookupError, AttributeError, TypeError):  # Something else that was printed there.
             return
 
     def count(self, **used):

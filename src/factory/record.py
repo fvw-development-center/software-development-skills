@@ -147,14 +147,22 @@ class Record:
         return lines
 
     def missing(self, count):
-        """How many reports about the agents did not reach Langfuse."""
+        """How many reports about the agents did not reach Langfuse. The report is written anew each time that a run ends."""
         if count:
             self.state['missing'] = self.state.get('missing', 0) + count
-            self.log('some of what the agents did is missing in Langfuse', reports=count)
-            if self.state.get('ended'):
-                with (self.folder / 'report.md').open('a') as file:
-                    file.write(f'\nLangfuse does not show all that the agents did: {self.state["missing"]} of their reports '
-                               'did not arrive there.\n')
+        if self.state.get('missing') and self.state.get('ended'):
+            with (self.folder / 'report.md').open('a') as file:
+                file.write(f'\nLangfuse does not show all that the agents did: {self.state["missing"]} of their reports '
+                           'did not arrive there.\n')
+
+    def aside(self, used):
+        """What an answer beside the run cost. It has a file of its own, so it can be written while the run goes on."""
+        self._append('asides.jsonl', used)
+
+    def tokens(self):
+        beside = self.lines('asides.jsonl')
+        return {**self.state['tokens'], **({'asked beside it': {
+            name: sum(one.get(name, 0) for one in beside) for name in ('calls', 'out', 'new', 'reread')}} if beside else {})}
 
     def said(self):
         return self.lines('said.jsonl')

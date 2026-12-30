@@ -3,7 +3,7 @@ import re
 import time
 import uuid
 
-from .harness import HARNESSES, Message, parsed
+from .harness import HARNESSES, Message, Said, parsed
 from .record import Trouble
 
 INTERRUPTED = ('You were interrupted while you worked on this. Look at git status and git log for what is already there, '
@@ -50,6 +50,7 @@ class Agents:
         part = self._begins('talk', seat)
         said = self._harness(seat)(self._message('talk', seat, session, text, copy=True, env=part.env), self.own)
         self.telemetry.end(self.record.state['run'], part, text, said)
+        self.record.aside(said.used)
         if not said.text:
             raise Trouble(f'{seat} gives no answer: {said.err[-400:]}')
         return said.text
@@ -74,6 +75,9 @@ class Agents:
             pane = self.panes.show(f'{step}: {seat}', live)
             try:
                 said = self._harness(seat)(message, self.writer if write else self.own)
+            except Trouble as why:
+                self.telemetry.end(self.record.state['run'], part, text, Said(1, '', str(why)))
+                raise
             finally:
                 self.panes.close(pane)
         self.telemetry.end(self.record.state['run'], part, text, said)

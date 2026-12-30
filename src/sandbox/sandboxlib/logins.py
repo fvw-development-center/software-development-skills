@@ -241,7 +241,7 @@ def login(name, only=None):
         _no_agents(name, container)
     working = [one['ticket'] for one in tickets or () if one['stands'] == 'works']
     if working:
-        raise Refused(f'{name} works on {", ".join(working)}; wait until it has ended')
+        raise Refused(f'{name} works on {", ".join(working)}; wait until it has ended, or use `factory stop` there')
     does = {'omp': _omp, 'claude': _claude}
     return '\n'.join([*(does[one](name, container, factory) for one in ([only] if only else does)), *pending()])
 

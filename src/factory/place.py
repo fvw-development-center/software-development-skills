@@ -1,4 +1,5 @@
 """Where commands run: beside the program, or as the user that writes the code and runs the project's tests."""
+from contextlib import suppress
 from dataclasses import dataclass
 import os
 from pathlib import Path
@@ -6,6 +7,7 @@ import shlex
 import subprocess
 import tempfile
 import threading
+import time
 
 from .record import Trouble
 
@@ -19,6 +21,20 @@ class Done:
     @property
     def text(self):
         return self.out + self.err
+
+
+def below(process):
+    """Every process that comes from one, whoever runs it."""
+    parents = {}
+    for stat in Path('/proc').glob('[0-9]*/stat'):
+        with suppress(OSError):
+            state, parent = stat.read_text().rpartition(')')[2].split()[:2]
+            if state != 'Z':  # One that has ended, and that nobody has asked about yet.
+                parents[int(stat.parent.name)] = int(parent)
+    found, new = set(), {process}
+    while new := {one for one, parent in parents.items() if parent in new} - found:
+        found |= new
+    return found
 
 
 class Place:
@@ -71,6 +87,16 @@ class Place:
             reader.join(2)
             err.seek(0)
             return Done(code, '', err.read())
+
+    def end_all(self):
+        """End the agents and commands that this program started."""
+        for how, patience in (('TERM', 5), ('KILL', 1)):
+            until = time.monotonic() + patience
+            asked = ['sh', '-c', f'kill -s {how} "$@" 2> /dev/null', 'sh', *map(str, below(os.getpid()))]
+            for command in (asked, ['sudo', '-n', '-u', self.user, '--', *asked]) if self.user else (asked,):
+                subprocess.run(command, capture_output=True)
+            while below(os.getpid()) and time.monotonic() < until:
+                time.sleep(0.05)
 
     def output(self, command, cwd):
         """The bytes a command prints."""
