@@ -1,7 +1,7 @@
 """The orchestrator that the owner talks to: Claude Code in a pane, for one project (ADR-057).
 
 It writes tickets with the owner, starts them and follows them. In a container it starts at once and works in auto mode, where
-Claude Code asks about nothing: a model looks at each command and holds it against what the owner said in the conversation. On
+no rule makes Claude Code ask: a model looks at each command and holds it against what the owner said in the conversation. On
 the owner's own machine Claude Code asks them each time about what only they may give."""
 import json
 import os
