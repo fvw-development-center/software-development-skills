@@ -103,7 +103,7 @@ elif args[:2] == ['container', 'inspect']:
     found = state['container'][args[2]]
     print(json.dumps([dict(
         Id=found.get('id', args[2]), Name='/' + args[2],
-        Config=dict(Env=found['env'], Image=found['image'], Labels=dict([found['label'].split('=')])),
+        Config=dict(Env=found['env'], Image=found['image'], Labels=dict(label.split('=') for label in found['labels'])),
         State=dict(Running=found['running'], Status='running' if found['running'] else 'exited',
                    StartedAt=str(len(found['starts']) - 1)),
         HostConfig=dict(PortBindings={{'22/tcp': [dict(HostPort=found['port'])]}} if found['port'] else None,

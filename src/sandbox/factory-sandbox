@@ -298,22 +298,26 @@ def create_for(name, path, own_image, memory, cpus):
         raise Refused(f'{reason}. {name} runs. If the project is not in it, use {again}') from None
 
 
+def halves(name):
+    """The earlier and the new container of an update that has not ended. Another factory may have such a name as its own."""
+    left = containers()
+    earlier = left.get(f'{name}{EARLIER}')
+    return (earlier, left.get(name)) if earlier and earlier['Config']['Labels'].get(NAMED) == name else (None, None)
+
+
 def restore(name):
     """The earlier container of an update comes back, with the same data, and the new one goes."""
-    left = containers()
-    if f'{name}{EARLIER}' in left:
-        if name in left:
-            run('docker', 'rm', '--force', name)
-        run('docker', 'rename', f'{name}{EARLIER}', name)
+    earlier, new = halves(name)
+    if new:
+        run('docker', 'rm', '--force', new['Id'])
+    if earlier:
+        run('docker', 'rename', earlier['Id'], name)
 
 
 def mend(name):
     """An update that was killed left the earlier container under its other name. It comes back, unless the new one runs
     and is ready."""
-    left = containers()
-    earlier, new = left.get(f'{name}{EARLIER}'), left.get(name)
-    if not earlier or new and new['Config']['Labels'][LABEL] != earlier['Config']['Labels'][LABEL]:
-        return
+    earlier, new = halves(name)
     if new and new['State']['Running']:
         with contextlib.suppress(Refused):
             ready(name, new['Id'])

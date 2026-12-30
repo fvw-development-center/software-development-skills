@@ -49,6 +49,17 @@ class UpdateTest(FactoryLife):
         self.sandbox('start', 'one')
         self.assertEqual(self.docker()['container'].keys(), {'one'})
 
+    def test_a_factory_that_is_called_like_an_earlier_container_stays_as_it_is(self):
+        self.sandbox('create', 'one-before-update')
+        self.sandbox('start', 'one', fails='one')
+        self.sandbox('create', 'one')
+        self.sandbox('stop', 'one')
+        before = self.docker()['container']
+        self.docker(fails=['rename'])  # As Docker does with a name that is taken.
+        self.sandbox('update', 'one', fails='docker rename')
+        self.docker(fails=[])
+        self.assertEqual(self.docker()['container'], before)
+
     def test_after_a_killed_update_only_a_new_container_that_is_ready_stays(self):
         self.sandbox('create', 'one')
         good, starts = self.docker()['container']['one'], ['factory-start: ready id']
