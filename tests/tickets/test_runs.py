@@ -1,5 +1,6 @@
 """Tickets that go on by themselves, their panes in Herdr, and the orchestrator that the owner talks to (ADR-057)."""
 from contextlib import suppress
+from fnmatch import fnmatchcase
 import json
 import os
 from pathlib import Path
@@ -177,13 +178,25 @@ class RunsTest(Play):
 
     def test_the_orchestrator_has_to_ask_for_what_only_the_owner_gives(self):
         given = desk.command(self.project, SEATS['orchestrator'], 'tickets/', 'an-id', self.root / 'runs')
-        rules = json.loads(given[given.index('--settings') + 1])['permissions']
-        for only in ('factory allow *', 'factory answer *', 'factory talk *', 'factory drop *', 'git push', 'git push *'):
-            self.assertIn(f'Bash({only})', rules['ask'])
+        said = json.loads(given[given.index('--settings') + 1])
+        rules = said['permissions']
+        asked = [rule[5:-1] for rule in rules['ask']]
+        for only in ('factory allow T-1 merge', '/usr/local/bin/factory answer T-1 yes', 'factory talk T-1 no', 'factory drop T-1',
+                     'git push', 'git push origin main', 'git -C /x push', 'git commit -m x', 'git -C /x commit -m x',
+                     'gh pr merge 5', 'gh pr -R a/b merge 5', 'gh pr create', 'gh issue close 3', 'gh workflow run ci',
+                     'gh api -X PUT repos/a/b/pulls/5/merge', 'gh auth token', 'gh secret set KEY'):
+            self.assertTrue([rule for rule in asked if fnmatchcase(only, rule)], only)
+        for free in ('gh pr list --state all', 'gh pr view 5 --json mergeable', 'gh pr checks 5', 'gh issue list', 'gh run view 7 --log',
+                     'git log --oneline', 'git status', 'factory list', 'factory wait'):
+            self.assertFalse([rule for rule in asked if fnmatchcase(free, rule)], free)
+        around = said['autoMode']['hard_deny']
+        self.assertEqual(around[0], '$defaults')
+        self.assertIn(f'{self.root}/runs', around[1])
         self.assertFalse(set(rules['ask']) & set(rules['allow']))
         self.assertFalse([rule for rule in rules['allow'] if rule.startswith('Bash(git') and '*' in rule])  # --output writes files.
         self.assertIn('Edit(tickets/**)', rules['allow'])
-        self.assertEqual(given[given.index('--permission-mode') + 1], 'manual')
+        self.assertEqual(given[given.index('--permission-mode') + 1], 'auto')
+        self.assertEqual(rules['deny'], [f'Edit(/{self.root}/runs/**)'])  # Two slashes begin a path of the machine.
         said = given[given.index('--append-system-prompt') + 1]
         self.assertNotIn('{{', said)
         self.assertIn('at least 80% of them', said)
@@ -209,6 +222,17 @@ class RunsTest(Play):
             self.assertEqual(main(['desk'], self.project), 0)
         self.assertEqual([call[-3:-1] for call, _ in opened], [['--session-id', session], ['--resume', session]])
         self.assertEqual(opened[0][1]['CLAUDE_CODE_OAUTH_TOKEN'], 'a-token')
+        kept = json.loads((self.root / '.claude.json').read_text())
+        self.assertTrue(kept['hasCompletedOnboarding'])
+        self.assertEqual(kept['projects'], {
+            str(folder): {'hasTrustDialogAccepted': True} for folder in (self.project, self.root / f'runs/{self.project.name}')})
+
+    def test_outside_a_container_claude_code_asks_the_owner_itself(self):
+        self.commit()
+        with mock.patch.dict(os.environ, {'HOME': str(self.root)}), mock.patch.object(desk, 'run'), \
+                mock.patch.object(desk, 'settings', lambda _: None):
+            self.assertEqual(main(['desk'], self.project), 0)
+        self.assertFalse((self.root / '.claude.json').exists())
 
 
 if __name__ == '__main__':
