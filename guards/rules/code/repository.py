@@ -22,6 +22,7 @@ TOP_LEVEL = {
 }
 # Code in src/ that installations never receive, with the reason.
 UNSHIPPED_CODE = {'verification': 'the external verifier drives installed factories from a development checkout',
+                  'factory': 'the new factory, which comes with the container and is not installed in projects (ADR-055)',
                   'sandbox': "what a factory's container image holds; the factory itself is installed in the project (ADR-042)"}
 # Skill collections in resources/skills/, all installed. Skills only for agents working on this
 # repository live in .agent/skills/.

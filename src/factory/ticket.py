@@ -1,0 +1,199 @@
+"""One ticket from start to pull request: design, review, build, checks, review, last reader, final check.
+
+The program moves the ticket and runs every check. Agents write, review and judge. Where the program may not decide, it
+asks the orchestrator, which follows the whole ticket and decides for the owner."""
+import re
+import shutil
+import subprocess
+
+from .agents import ORCHESTRATOR, Agents
+from .authors import Authors
+from .checker import Checker
+from .checks import Checks
+from .orchestrator import Orchestrator
+from .place import Place
+from .proofs import Proofs
+from .prompts import Prompts
+from .publish import issue, pull_request, summary
+from .reading import Reading
+from .record import Record, Trouble
+from .review import Review, compared, listed
+
+SCOPES = {
+    'epic': 'The epic has no architecture documents yet. Write the overview for the whole epic in {{OVERVIEW}}: its parts, '
+            'what each is responsible for, how they talk to each other, and what is deliberately left out. Then design this '
+            'ticket in full. For the other tickets of the epic say only what they must be able to rely on.',
+    'ticket': 'The architecture documents of the epic are there. Design only what this ticket adds or changes, and correct '
+              'any page that it makes wrong.'}
+
+
+class Ticket:
+    def __init__(self, job, folder, writer=None):
+        self.job, self.c = job, job.settings
+        self.record = record = Record(folder)
+        if not (folder / 'job.json').exists():
+            job.save(folder / 'job.json')
+        self.start_name = f'refs/factory/{job.ticket.lower()}'
+        self.raw = folder / 'tmp'
+        self.place, own = Place(self.raw, writer), Place(self.raw)
+        self.checks = Checks(record, self.place, job)
+        self.prompts = Prompts(job, folder)
+        self.reading = Reading(self.raw / 'reading', self.place, self.checks, job)
+        self.agents = Agents(record, job, self.place, own, self.reading.folder)
+        self.orchestrator = Orchestrator(record, self.agents, self.prompts, job)
+        proofs = Proofs(record, self.place, job, self.checks)
+        self.checker = Checker(record, self.agents, self.prompts, proofs, self.orchestrator, job)
+        self.authors = Authors(record, self.agents, self.prompts, self.checks, self.orchestrator, self.c.limits)
+        self.review = Review(record, self.agents, self.prompts, self.checks, proofs, self.checker, self.authors,
+                             self.orchestrator, self.reading, self.c)
+
+    def ready(self):
+        """Everything a run needs, checked without a model: a copy for the ticket whose full check passes."""
+        if self.c.seats[ORCHESTRATOR]['harness'] != 'claude':
+            raise Trouble('the orchestrator needs the harness claude')
+        self.copy()
+        if self.checks.head() != self.job.start or self.checks.git('status --porcelain').strip():
+            raise Trouble('the copy is not at the starting commit with a clean working tree')
+        if not self.checks.scenarios():
+            raise Trouble(f'{self.job.file} has no acceptance scenario')
+        done = self.place.run(self.c.commands['full'], self.checks.copy('full', self.job.start), minutes=45, name='baseline')
+        if done.code:
+            raise Trouble(f"the project's full check fails before any change; see {self.raw}/baseline.log")
+        self.record.log('ready', start=self.job.start, scenarios=len(self.checks.scenarios()))
+        return True
+
+    def copy(self):
+        """The ticket's own copy of the project, on a branch of its own and without a remote."""
+        job, made = self.job, f'{self.job.work}/start.done'  # Written last: a copy that broke off halfway is made again.
+        if self.place.run(f'test -f {made}', '/').code == 0:
+            return
+        self.place.run(f'rm -rf {job.work} && mkdir -p {job.work}', '/', check=True)
+        self.place.take(f'cat > {job.work}/start.bundle', '/', self.bundle())
+        self.place.run(
+            f'git init -q {job.repo} && cd {job.repo} && '
+            f'git fetch -q ../start.bundle +{self.start_name}:refs/heads/{job.branch} && git checkout -q {job.branch} && rm ../start.bundle && '
+            f'git config user.name "Software Factory" && git config user.email factory@localhost && '
+            f'{self.c.commands["setup"]} && touch {made}', '/', check=True)
+
+    def bundle(self):
+        """The starting commit with its history."""
+        for command in (['update-ref', self.start_name, self.job.start], ['bundle', 'create', '-q', '-', self.start_name]):
+            done = subprocess.run(['git', '-C', self.job.project, *command], capture_output=True)
+            if done.returncode:
+                raise Trouble(f'git {command[0]}: {done.stderr.decode(errors="replace")[-400:]}')
+        return done.stdout
+
+    def run(self):
+        once, start, readers = self.record.once, self.job.start, self.c.readers
+        once('ready', self.ready)
+        self.reading.show(start)
+        designed = self.design()
+
+        def quick(head, step):
+            return self.checks.build(head, step, thorough=False) if head != designed else NOTHING
+
+        def thorough(head, step):
+            """With the full check and the planted bugs: once on the build, once on the finished ticket, and never twice on
+            one commit."""
+            if head == self.record.state.get('accepted'):
+                return None
+            problem = self.checks.build(head, step) if head != designed else NOTHING
+            if not problem:
+                self.record.state['accepted'] = head
+            return problem
+
+        self.authors.write('build', 'builder', self.prompts.fill('build.md'))
+        head = self.authors.settled('build', 'builder', thorough)
+        facts = once('code-review-facts', lambda: self.checks.facts(head, 'code-review', designed))
+        first = {**{who: self.prompts.fill('code-review.md', FACTS=facts) for who in readers['code']},
+                 **{who: self.prompts.fill('before.md', FACTS=facts) for who in readers['before']}}
+        head = self.review.rounds('code-review', 'code', {**readers['code'], **readers['before']}, first, 'builder', quick, head,
+                                  wrong={who: compared for who in readers['before']})
+        head, latest = self.second_look(head, quick)
+        facts = once('last-reader-facts', lambda: self.checks.facts(head, 'last-reader', designed))
+        text = '\n\n'.join([self.prompts.fill('code-review.md', FACTS=facts), self.prompts.fill('last-reader.md'), *latest])
+        head = self.review.rounds('last-reader', 'code', readers['last'], {who: text for who in readers['last']}, 'builder',
+                                  quick, head, wrong={who: self.answered for who in readers['last']})
+        head = self.finish(head, quick, thorough)
+        once('finished', lambda: self.record.log('FINISHED', head=head) or head)
+        self.orchestrator.report()
+        self.publish(head)
+
+    def design(self):
+        """The reviewed design. The first ticket of an epic designs the whole of it."""
+        scope = 'ticket' if self.checks.show(self.job.start, self.c.overview) else 'epic'
+
+        def check(head, step):
+            return self.checks.design(head, scope == 'epic')
+        self.authors.write('design', 'architect', self.prompts.fill('architect.md', SCOPE=SCOPES[scope]))
+        head = self.authors.settled('design', 'architect', check)
+        readers = self.c.readers['design']
+        return self.review.rounds('design-review', 'design', readers,
+                                  {who: self.prompts.fill('design-review.md') for who in readers}, 'architect', check, head)
+
+    def second_look(self, head, check):
+        """The orchestrator may still have something corrected that the checker put off, or that works differently now.
+        Returns the commit, and what the last reader is told about it."""
+        self.reading.show(head)
+        chosen = self.record.once('second-look-chosen', self.orchestrator.second_look)
+        if not chosen:
+            return head, []
+        for item in chosen:
+            self.record.finding(item)
+        self.record.log('second look: corrected after all', findings=[item['title'] for item in chosen])
+        _, dropped = self.authors.correct('second-look', 'builder', chosen, self.checker)
+        head = self.authors.settled('second-look-fix', 'builder', check)
+        fixed = [f'- {item["title"]} ({item["where"]}): {item["reason"]}' for item in chosen if item['id'] not in dropped]
+        return head, [self.prompts.fill('latest.md', LATEST='\n'.join(fixed))] if fixed else []
+
+    def answered(self, answer):
+        """The last reader has to answer for every scenario of the ticket."""
+        def plain(text):
+            return re.sub(r'\s+', ' ', str(text)).strip().lower()
+        given = {plain(s.get('scenario')): s for s in answer.get('scenarios') or [] if isinstance(s, dict)}
+        missing = [name for name in self.checks.scenarios() if plain(name) not in given]
+        if missing:
+            return f'"scenarios" must hold every acceptance scenario of the ticket with its exact title. Missing: {missing}.'
+        if any(s.get('met') is not True for s in given.values()) and not answer.get('findings'):
+            return 'A scenario that is not met needs a finding.'
+        return listed(answer)
+
+    def finish(self, head, quick, thorough):
+        """The full check and the planted bugs on the finished ticket. A correction that changes the product is read once
+        more."""
+        turn = 0
+        while True:
+            turn += 1
+            before, head = head, self.authors.settled(f'final-{turn}', 'builder', thorough)
+            if head == before or self.checks.tests_only(before, head):
+                return head
+            read = self.review.rounds(f'final-recheck-{turn}', 'code', self.c.readers['last'], {}, 'builder', quick, head,
+                                      since=before, family='last-reader')
+            if read == head:
+                return head
+            head = read
+
+    def publish(self, head):
+        allowed, once, later, link = self.record.owner['allowed'], self.record.once, self.record.put_off(), None
+        if 'pull_request' in allowed:
+            link = once('pull-request', lambda: pull_request(self.place, self.job, head, summary(self.job, self.record)))
+        if 'issues' in allowed:
+            for f in later:
+                made = once(f'issue-{f["id"]}', lambda: issue(self.job, f, link))
+                self.record.finding({'id': f['id'], 'issue': made})
+        self.record.log('PUBLISHED' if link else 'READY, NOT PUBLISHED', head=head, link=link,
+                        issues_not_filed=0 if 'issues' in allowed else len(later))
+        self.place.run(f'rm -rf {self.job.work}/tmp', '/')
+        shutil.rmtree(self.reading.folder, ignore_errors=True)
+
+    def status(self):
+        state, lines, kinds = self.record.state, self.record.lines(), {}
+        for f in self.record.findings:
+            kinds[f.get('decision')] = kinds.get(f.get('decision'), 0) + 1
+        return {'ticket': self.job.ticket, 'minutes': round(state['minutes']), 'steps_done': len(state['done']),
+                'decided_for_the_owner': len(state.get('decided', [])), 'waiting': state.get('waiting'), 'findings': kinds,
+                'planted_bugs_noticed': state.get('score'), 'tokens': state['tokens'],
+                'allowed': self.record.owner['allowed'], 'last': lines[-1] if lines else None}
+
+
+NOTHING = 'Nothing is committed since the design.'

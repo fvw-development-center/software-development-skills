@@ -120,6 +120,7 @@ Each entry gives:
 - **Prevents:** test modules at the top of `tests/`; test packages that are neither a factorylib domain nor one of `cli`, `decisions`, `harness`, `sandbox` or `verify`; packages without `__init__.py`, which discovery skips silently; nested packages, and helpers inside test packages; a `test_<command>.py` outside the package that owns the command in `COMMANDS`.
 - **Incident:** 60 test modules sat at the top of `tests/` with a `test_factory_` prefix, so neither agents nor people could tell where a test belonged or where to add one. #74 moved them into one package per factorylib domain.
 - **Comply:** put a test module in `tests/<domain>/` for the factorylib package it tests. Name it `test_<command>.py` when it tests one command (a command in `cli/` keeps its test with the domain it exercises), and keep shared code in `tests/support/`. A new top-level package needs an entry in `EXTRA_PACKAGES` with its reason.
+- **Amended:** PRNUM, 2026-12-30. `tickets` joined `EXTRA_PACKAGES`: the tests of the new factory in `src/factory/`, which has no factorylib domains ([ADR-055](../decisions/ADR-055-a-small-program-and-a-deputy-of-the-owner-take-a-ticket-to-its-pull-request.md)).
 
 ### bin-holds-programs
 - **Scope:** code
@@ -159,6 +160,7 @@ Each entry gives:
 - **Incident:** code, shipped resources, repository-only skills and test tooling sat side by side at the top level, so neither agents nor people could tell what runs, what installations receive and what only serves this repository. Maintenance skills sat in `skills/` next to the shipped ones, kept out of installations only by an exception in the installer. #79 moved code to `src/`, shipped resources to `resources/` and the maintenance skills to `.agent/skills/`.
 - **Comply:** put code in `src/`, what installations receive in `resources/` with its installed path in the installer's `SOURCES` or `SOURCE_FILES`, and skills for agents working on this repository in `.agent/skills/`. Code installations never receive goes in `UNSHIPPED_CODE` with its reason.
 - **Amended:** #168, 2026-12-18. The top level also holds `decisions/`, the architecture decision records, which had lived in the domain-model skill (`.agent/skills/domain-model/adr/`) although most of them decide harness, lane, verification and recovery questions, and AGENTS.md, the handbook, the guard history and other skills all link to them. A skill is instructions that change as practice changes; the records are append-only and belong to the whole repository. Like `handbook/` (#162) and `CLAUDE.md`, it is never installed; `TOP_LEVEL` in `guards/rules/code/repository.py` lists every allowed entry. `programs-by-current-path` covers `decisions/` as it covered the records in `.agent/`.
+- **Amended:** PRNUM, 2026-12-30. `factory` joined `UNSHIPPED_CODE`: the new factory comes with the container and is not installed in projects ([ADR-055](../decisions/ADR-055-a-small-program-and-a-deputy-of-the-owner-take-a-ticket-to-its-pull-request.md)).
 
 ### resources-through-resolver
 - **Scope:** code

@@ -101,6 +101,7 @@ EXTRA_PACKAGES = {
     'decisions': 'one workflow decision asked of every surface that answers it, across domains',
     'harness': 'the test harness itself',
     'sandbox': "the programs of a factory's container image in src/sandbox/",
+    'tickets': 'the new factory in src/factory/, which takes a ticket to a pull request (ADR-055)',
     'verify': 'factory-verify',
 }
 
