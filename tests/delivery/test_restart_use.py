@@ -1,21 +1,19 @@
-"""When a restart is used up, as recovery, a move and a standalone start each see it (ADR-047)."""
+"""When a restart is used up, as recovery and a standalone start each see it (ADR-047)."""
 import json
 import os
 import sys
 from unittest.mock import patch
 
-from support import ROOT
 from support.cli import FACTORY
 from support.restart import RestartFixture
 
-sys.path[:0] = [str(ROOT / 'src/sandbox'), str(FACTORY.parent)]
+sys.path.insert(0, str(FACTORY.parent))
 from factorylib.cli import _restart, recovery
 from factorylib.core import Failure
-from sandboxlib import records, signs
 
 
 class RestartUseTest(RestartFixture):
-    def test_a_start_that_was_cut_still_holds_the_ticket_for_a_later_run_and_for_a_move(self):
+    def test_a_start_that_was_cut_still_holds_the_ticket_for_a_later_run(self):
         old = ('old-work', 'b' * 40)
         self.leave(old)
         decided = self.restart()['restart']
@@ -25,16 +23,6 @@ class RestartUseTest(RestartFixture):
             (folder / 'tmpabc').write_text('half')
         with patch.dict(os.environ, SOFTWARE_FACTORY_RUN_ID='later'):
             self.cli('schedule', 'check', self.manifest, '--ticket', self.ticket)
-        self.revise('Done')
-
-        def moves():
-            found = signs.signs(self.root, **records.readers())['tickets']
-            return found.get(self.ticket, {}).get('branches')
-        self.assertEqual(moves(), [list(old)])
-        self.git('reset', '-q', '--hard', 'HEAD~1')
-        self.save(self.prepared, *self.first_dispatch())
-        self.revise('Done')
-        self.assertIsNone(moves())  # Its delivery was here, and is over.
 
     def test_a_delivery_in_its_worktree_uses_the_restart_up_without_its_planning(self):
         self.leave(('old-work', 'b' * 40))

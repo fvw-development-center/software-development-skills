@@ -10,6 +10,7 @@ login that you approve in the browser. models NAME lets it use the models its ma
 Claude Code tokens.
 image builds the image that create uses, and prints its name. With --project it has the tools that a local project declares.
 bring NAME PATH brings a local project into a running factory; create NAME --project PATH does both. The local project stays as it is.
+update NAME gives a stopped factory a new container from this checkout's image, with the same data, and starts it.
 """
 import argparse
 import contextlib
@@ -31,7 +32,7 @@ import uuid
 from sandboxlib import github, logins, project, toolchain, waiting
 from sandboxlib.host import (
     ATTEMPTS, INTERRUPTIONS, LABEL, SOURCE, Interrupted, Refused, alone, ask, container_of, containers, factory_of,
-    in_factory, interrupted, port_of, run, state_folder,
+    ignoring, in_factory, interrupted, port_of, run, state_folder,
 )
 from sandboxlib.ssh import reach
 
@@ -122,7 +123,8 @@ def telemetry(name, replace=False):
 def build_context():
     """What the image is built from, as a tar, and its digest. Nothing else of the checkout reaches Docker."""
     files = {'Dockerfile': SOURCE / 'sandbox/Dockerfile'}
-    files |= {f'sandbox/{name}': SOURCE / 'sandbox' / name for name in ('factory-start', 'close_panes.py')}
+    files |= {f'sandbox/{name}': SOURCE / 'sandbox' / name for name in ('factory-start', 'close_panes.py', 'factory')}
+    files |= {str(path.relative_to(SOURCE)): path for path in sorted((SOURCE / 'factory').rglob('*')) if path.suffix in ('.py', '.md')}
     # Only the runtime adapters of factorylib, so that no lane gets a command that closes panes (ADR-042).
     library = SOURCE / 'bin/factorylib'
     sources = [library / '__init__.py', library / 'core.py', *sorted((library / 'runtime').glob('*.py'))]
@@ -217,6 +219,15 @@ def discard(label):
     return not failures
 
 
+def launch(name, factory, tag, port, memory, cpus):
+    """The container of a factory, on its network and volumes, once it is ready."""
+    ready(name, run('docker', 'run', '--detach', '--name', name, '--hostname', name, '--label', f'{LABEL}={factory}',
+                    '--label', f'{NAMED}={name}', '--pull', 'never', '--runtime', RUNTIME, '--memory', memory, '--cpus', cpus,
+                    '--pids-limit', PROCESSES, '--tmpfs', '/run', '--network', name, '--publish', f'127.0.0.1:{port}:22', *PROXIES,
+                    '--env', f'FACTORY_ID={factory}', '--volume', f'{name}:/factory',
+                    '--volume', f'{name}-docker:/var/lib/docker', tag).strip())
+
+
 def create(name, own_image, memory, cpus):
     if not NAME.fullmatch(name):
         raise Refused('a name has up to 31 lower-case letters, digits and hyphens, starts with a letter, and is not one of Langfuse\'s')
@@ -243,11 +254,7 @@ def create(name, own_image, memory, cpus):
             run('docker', 'network', 'create', *labels, name)
             run('docker', 'run', '--rm', '--label', label, '--pull', 'never', '--runtime', RUNTIME, '--network', 'none', *PROXIES,
                 '--env', f'FACTORY_ID={factory}', '--volume', f'{data}:/factory', '--entrypoint', 'sh', tag, '-c', PREPARE)
-            ready(name, run('docker', 'run', '--detach', '--name', name, '--hostname', name, *labels, '--pull', 'never',
-                            '--runtime', RUNTIME, '--memory', memory, '--cpus', cpus, '--pids-limit', PROCESSES,
-                            '--tmpfs', '/run', '--network', name, '--publish', f'127.0.0.1:{port}:22', *PROXIES,
-                            '--env', f'FACTORY_ID={factory}', '--volume', f'{data}:/factory',
-                            '--volume', f'{docker}:/var/lib/docker', tag).strip())
+            launch(name, factory, tag, port, memory, cpus)
         except BaseException:
             discard(label)  # The label is of this attempt only, and nothing worked there yet.
             raise
@@ -271,14 +278,13 @@ def project_image(asked):
     return toolchain.image(image(), asked.files)
 
 
-def create_for(name, path, leave, own_image, memory, cpus):
+def create_for(name, path, own_image, memory, cpus):
     """A factory with the project of this machine in it. What the project itself refuses is said before anything is made."""
     asked = project.inspect(path)
-    project.ready(asked, leave)
     if not own_image:
         own_image, tools = project_image(asked)
         print(f'{own_image} has {tools}', flush=True)
-    again = f'`factory-sandbox bring {name} {shlex.quote(str(asked.root))}{" --leave-runs" if leave else ""}`'
+    again = f'`factory-sandbox bring {name} {shlex.quote(str(asked.root))}`'
     try:
         print(create(name, own_image, memory, cpus), flush=True)
     except (Refused, Interrupted) as reason:
@@ -286,9 +292,39 @@ def create_for(name, path, leave, own_image, memory, cpus):
             raise Refused(f'{reason}. Then use {again}') from None
         raise
     try:
-        return project.bring(name, asked, leave)
+        return project.bring(name, asked)
     except (Refused, Interrupted) as reason:
         raise Refused(f'{reason}. {name} runs. If the project is not in it, use {again}') from None
+
+
+def update(name, own_image=None, path=None):
+    """A stopped factory gets a new container from this checkout's image. Its data, its port and its limits stay, and the
+    earlier container goes only once the new one is ready."""
+    found = container_of(name)
+    if not (own_image or path) and found['Config']['Image'].partition(':')[0] != IMAGE:
+        raise Refused(f'{name} has an image of its project; give the project with --project, or its new image with --image')
+    if own_image:
+        tag = extended(own_image)
+    else:
+        tag = project_image(project.inspect(path))[0] if path else image()
+    earlier = f'{name}-before-update'
+    with alone():
+        found = container_of(name)
+        if found['State']['Running']:
+            raise Refused(f'{name} runs. Once its work has ended, use `factory-sandbox stop {name}` and repeat this')
+        factory, = [item.partition('=')[2] for item in found['Config']['Env'] if item.startswith('FACTORY_ID=')]
+        limits = found['HostConfig']
+        run('docker', 'rename', found['Id'], earlier)
+        try:
+            launch(name, factory, tag, port_of(found), limits['Memory'], limits['NanoCpus'] / 1e9)
+        except BaseException:
+            with ignoring():
+                if name in containers():
+                    run('docker', 'rm', '--force', name)
+                run('docker', 'rename', earlier, name)
+            raise
+        run('docker', 'rm', earlier)
+    return started(name)
 
 
 def start(name):
@@ -296,6 +332,10 @@ def start(name):
         container = container_of(name)['Id']
         run('docker', 'start', container)  # Does nothing to one that runs, which may still not be ready.
         ready(name, container)
+    return started(name)
+
+
+def started(name):
     try:
         logins.resume(name)
     except Refused as reason:
@@ -307,7 +347,7 @@ def stop(name):
     with alone():
         run('docker', 'stop', '--time', '30', container_of(name)['Id'])
     logins.pause(name)
-    return f'{name} is stopped. Its data stays, and a run continues with start-software-factory --resume-run'
+    return f'{name} is stopped. Its data stays. After a start, `factory run TICKET` goes on with a ticket'
 
 
 def login(name, only):
@@ -375,11 +415,14 @@ def main():
     command.add_argument('--memory', default='8g', help='limit for the factory and the containers of its tests (default: 8g)')
     command.add_argument('--cpus', default='4', help='processors for the same (default: 4)')
     command.add_argument('--project', help='bring this local project into it, with an image that has the tools it declares')
-    command.add_argument('--leave-runs', action='store_true', help='with --project, as for bring')
     command = actions.add_parser('bring', help='bring a local project into a running factory, without changing it here')
     command.add_argument('name')
     command.add_argument('project')
-    command.add_argument('--leave-runs', action='store_true', help='the work under way there ends, and nobody goes on with it')
+    command = actions.add_parser('update', help="give a stopped factory a new container from this checkout's image")
+    command.add_argument('name')
+    images = command.add_mutually_exclusive_group()
+    images.add_argument('--image', help='as for create')
+    images.add_argument('--project', help='with the tools that this local project declares')
     for action, about in (('start', 'start a stopped factory'), ('stop', 'stop a factory and keep its data'),
                           ('delete', 'delete a factory and its data, after you type its name')):
         actions.add_parser(action, help=about).add_argument('name')
@@ -402,9 +445,10 @@ def main():
     for number in INTERRUPTIONS:
         if signal.getsignal(number) != signal.SIG_IGN:  # As under nohup.
             signal.signal(number, interrupted)
-    does = {'create': lambda: create_for(args.name, args.project, args.leave_runs, args.image, args.memory, args.cpus)
+    does = {'create': lambda: create_for(args.name, args.project, args.image, args.memory, args.cpus)
             if args.project else create(args.name, args.image, args.memory, args.cpus),
-            'bring': lambda: project.bring(args.name, project.inspect(args.project), args.leave_runs), 'start': lambda: start(args.name),
+            'bring': lambda: project.bring(args.name, project.inspect(args.project)),
+            'update': lambda: update(args.name, args.image, args.project), 'start': lambda: start(args.name),
             'stop': lambda: stop(args.name), 'delete': lambda: delete(args.name), 'attach': lambda: attach(args.name, args.command),
             'list': lambda: listing(args.brief), 'image': lambda: project_image(project.inspect(args.project))[0] if args.project else image(),
             'telemetry': lambda: telemetry(args.name, args.replace), 'login': lambda: login(args.name, args.only),

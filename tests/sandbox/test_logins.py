@@ -13,10 +13,17 @@ import threading
 import unittest
 
 from support import ROOT
-from support.sandbox_docker import copy_run_reader
 
 ONE, TWO = '0000000a-0000-4000-8000-00000000000a', '0000000b-0000-4000-8000-00000000000b'
-SHIPPED = ['openai-codex/gpt-6.1-terra', 'openai-codex/gpt-6.2-sol']
+SHIPPED = ['openai-codex/gpt-6.2-sol', 'openai-codex/gpt-6.3-astra']  # Those of the factory's own seats.
+FACTORY = f'''#!{sys.executable}
+import json, os, pathlib, sys
+if sys.argv[1] == 'models':
+    said = (pathlib.Path(sys.argv[2]) / 'factory.json').read_text()
+    sys.exit('factory.json is wrong') if said == 'wrong' else print(said)
+elif (runs := pathlib.Path(os.environ['HOME'], 'runs')).exists():
+    print(runs.read_text())
+'''
 # Docker with the factories of `state.json`; what runs in one sees its own folder of `volumes` as /factory.
 DOCKER = f'''#!{sys.executable}
 import json, os, pathlib, subprocess, sys
@@ -85,6 +92,12 @@ OMP = '''#!/bin/sh
 [ ! -e "$(dirname "$0")/omp-fails" ] || exit 1
 echo "$3: $4" >> "$HOME/.omp/agent/config.yml"
 '''
+# Who else writes in a factory is this user here, with the home of the other one.
+SUDO = '''#!/bin/sh
+[ "$1 $2 $3 $4" = '-n -H -u builder' ] || exit 1
+shift 4
+HOME="${HOME%/home}/builder" exec "$@"
+'''
 CLAUDE = '''
 def check():
     pass
@@ -117,15 +130,14 @@ class LoginsTest(unittest.TestCase):
         self.addCleanup(server.shutdown)
         program = self.root / 'src/sandbox'
         shutil.copytree(ROOT / 'src/sandbox', program, ignore=shutil.ignore_patterns('__pycache__'))
-        copy_run_reader(self.root)
+        shutil.copytree(ROOT / 'src/factory', self.root / 'src/factory', ignore=shutil.ignore_patterns('__pycache__'))
         logins = (program / 'sandboxlib/logins.py').read_text()
         for port in ('3038', '3039'):
             logins = logins.replace(f"'127.0.0.1:{port}'", f"'127.0.0.1:{server.server_port}'")
         (program / 'sandboxlib/logins.py').write_text(logins.replace('range(30)', 'range(2)').replace('time.sleep(1)', 'pass'))
         (program / 'sandboxlib/claude_token.py').write_text(CLAUDE)
-        cli = f"#!/bin/sh\necho '{json.dumps(dict(ok=True, data=dict(omp=[*SHIPPED, 'local/other'], claude=[])))}'\n"
         for name, body in (('docker', DOCKER), ('curl', CURL), ('systemctl', UNITS), ('systemd-run', UNITS), ('omp', OMP),
-                           ('herdr', '#!/bin/sh\ncat "$HOME/agents"\n'), ('pgrep', '#!/bin/sh\n[ ! -e "$HOME/broken" ] || exit 3\n[ -e "$HOME/agents" ]\n'), ('src/bin/factory', cli)):
+                           ('herdr', '#!/bin/sh\ncat "$HOME/agents"\n'), ('pgrep', '#!/bin/sh\n[ ! -e "$HOME/broken" ] || exit 3\n[ -e "$HOME/agents" ]\n'), ('factory', FACTORY), ('sudo', SUDO)):
             (self.root / name).parent.mkdir(exist_ok=True)
             (self.root / name).write_text(body)
             (self.root / name).chmod(0o755)
@@ -161,10 +173,9 @@ class LoginsTest(unittest.TestCase):
         return {client.split('.')[0]: (entry['tokenSha256'], entry['models']) for client, entry in self.host('sandbox-clients.json').items()}
 
     def map(self, *names, project='shop'):
-        cli = self.home('one', f'../work/{project}/.software-factory/bin/factory')
-        cli.parent.mkdir(parents=True, exist_ok=True)
-        cli.write_text(f"#!/bin/sh\necho '{json.dumps(dict(ok=bool(names), data=dict(omp=names) if names else {}))}'\n")
-        cli.chmod(0o755)
+        settings = self.home('one', f'../work/{project}/factory.json')
+        settings.parent.mkdir(parents=True, exist_ok=True)
+        settings.write_text(json.dumps(names) if names else 'wrong')
 
     def test_each_factory_has_its_own_client_and_loopback_forward_and_the_host_keeps_only_the_digest(self):
         for name in ('one', 'two'):
@@ -293,7 +304,7 @@ class LoginsTest(unittest.TestCase):
         self.sandbox('models', 'one', fails='factory-sandbox login one omp')
         self.sandbox('login', 'one', 'omp')
         self.assertIn('may already use', self.sandbox('models', 'one'))
-        new = 'openai-codex/gpt-6.3-astra'
+        new = 'openai-codex/gpt-6.4-new'
         self.map(new)
         self.state(served=[*SHIPPED, new])
         self.sandbox('models', 'one', types='y\n', fails='stay as they are')
@@ -303,7 +314,7 @@ class LoginsTest(unittest.TestCase):
 
     def test_a_login_that_is_cut_while_the_owner_decides_gets_no_model_for_its_old_client(self):
         self.sandbox('login', 'one', 'omp')
-        new = 'openai-codex/gpt-6.3-astra'
+        new = 'openai-codex/gpt-6.4-new'
         self.map(*SHIPPED, new)
         self.state(served=[*SHIPPED, new])
         path = self.root / 'state/software-factory/sandbox-clients.json'
@@ -332,13 +343,26 @@ class LoginsTest(unittest.TestCase):
         self.state(served=SHIPPED[:1])
         self.sandbox('models', 'one', fails=f'does not offer {SHIPPED[1]}')
 
-    def test_a_project_in_the_home_and_one_without_omp_answer_too(self):
+    def test_the_agents_that_write_have_the_same_client_in_a_home_of_their_own(self):
+        builder = self.home('one', '../builder')
+        builder.mkdir()
         self.sandbox('login', 'one', 'omp')
-        self.map(*SHIPPED, project='../home/shop')
-        self.assertIn('may already use', self.sandbox('models', 'one'))
-        cli = self.home('one', 'shop/.software-factory/bin/factory')
-        cli.write_text("#!/bin/sh\necho '" + json.dumps(dict(ok=True, data=dict(claude=['claude-opus-5-5']))) + "'\n")
-        self.sandbox('models', 'one')
+        for name in ('models', 'config'):
+            self.assertEqual((builder / f'.omp/agent/{name}.yml').read_text(), self.home('one', f'.omp/agent/{name}.yml').read_text())
+        models = builder / '.omp/agent/models.yml'
+        self.assertEqual(models.stat().st_mode & 0o777, 0o600)
+        clients = self.root / 'state/software-factory/sandbox-clients.json'
+        clients.write_text('{}')  # As for a copied volume, whose client is another factory's.
+        self.state(served=[])
+        self.sandbox('login', 'one', 'omp', fails='does not offer')
+        self.assertFalse(models.exists() or self.home('one', '.omp/agent/models.yml').exists())
+
+    def test_a_login_waits_for_the_tickets_that_agents_work_on(self):
+        run = dict(project='/factory/work/shop', ticket='DEM-T-001', title='', question=None)
+        self.home('one', 'runs').write_text(json.dumps({**run, 'stands': 'works'}))
+        self.sandbox('login', 'one', 'omp', fails='one works on DEM-T-001')
+        self.home('one', 'runs').write_text(json.dumps({**run, 'stands': 'waits for you'}))
+        self.sandbox('login', 'one', 'omp')
 
     def test_a_map_cannot_ask_for_a_whole_provider_or_write_on_the_terminal(self):
         self.sandbox('models', 'one', fails='no project of one')

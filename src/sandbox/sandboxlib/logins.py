@@ -8,6 +8,7 @@ import hashlib
 import json
 import re
 import secrets
+import shlex
 import sys
 import time
 import urllib.error
@@ -16,27 +17,37 @@ import urllib.request
 from . import claude_token, units
 from .host import AGENTS, SOURCE, Interrupted, Refused, alone, ask, factory_of, in_factory, record, run, state_folder
 from .ssh import reach
+from .waiting import runs
 
 GATEWAY, BROKER = '127.0.0.1:3038', '127.0.0.1:3039'  # In a factory, the first is the forward to the same address here.
 GATEWAY_UNIT, BROKER_UNIT, FORWARD_UNIT = (f'software-factory-{name}' for name in ('gateway', 'broker', 'forward-'))
 PROVIDER = 'openai-codex'
 MODEL = re.compile(PROVIDER + r'/[A-Za-z0-9][A-Za-z0-9._-]*')  # Never a pattern: the gateway accepts provider/*.
 TOKEN = re.compile(r'[a-f0-9]{64}')
-OMP = '/factory/home/.omp/agent'
+OMP, BUILDER = '/factory/home/.omp/agent', '/factory/builder/.omp/agent'  # The agents that write run as builder (ADR-056).
 CLAUDE = '/factory/home/.config/software-factory'
 # The configuration is the owner's, except for what a lane needs: no first setup (3 is that of the OMP the Dockerfile pins),
 # and no tunnel, with which OMP ends a turn when the connection drops. Nor its question about sending reports, which
 # would open in the middle of a lane, unless the owner answered it.
-CONFIGURE = f'''set -e
+WRITE = '''set -e
 umask 077
-mkdir -p {OMP}
-new=$(mktemp {OMP}/models.XXXXXX)
+mkdir -p "$1"
+new=$(mktemp "$1/models.XXXXXX")
 trap 'rm -f "$new"' EXIT
 cat > "$new"
-mv -T "$new" {OMP}/models.yml
+mv -T "$new" "$1/models.yml"
 omp config set setupVersion 3 > /dev/null
 omp config set providers.deltaTunnel false > /dev/null
-grep -qs autoqaConsent {OMP}/config.yml || omp config set dev.autoqaConsent denied > /dev/null
+grep -qs autoqaConsent "$1/config.yml" || omp config set dev.autoqaConsent denied > /dev/null
+'''
+CONFIGURE = f'''set -e
+write={shlex.quote(WRITE)}
+given=$(cat)
+if [ -d /factory/builder ]; then printf '%s\\n' "$given" | sudo -n -H -u builder sh -c "$write" sh {BUILDER}; fi
+printf '%s\\n' "$given" | sh -c "$write" sh {OMP}
+'''
+FORGET = f'''rm -f {OMP}/models.yml
+if [ -d /factory/builder ]; then sudo -n -H -u builder rm -f {BUILDER}/models.yml; fi
 '''
 HELD = f"sed -n 's/^ *apiKey: //p' {OMP}/models.yml 2>/dev/null || true"
 STORE = f'''set -e
@@ -47,9 +58,9 @@ trap 'rm -f "$new"' EXIT
 cat > "$new"
 mv -T "$new" {CLAUDE}/claude.token
 '''
-# The factory's own CLI reads its map. A project that cannot answer prints null.
-MAPS = '''for factory in /factory/work/*/.software-factory/bin/factory /factory/home/*/.software-factory/bin/factory; do
-    if [ -x "$factory" ]; then "$factory" runtime models | jq -c 'if .ok then .data.omp // [] else null end'; fi
+# The factory's own program reads a project's settings. One that they stop prints null.
+MAPS = '''for project in /factory/work/*/; do
+    if [ -f "$project/factory.json" ]; then factory models "$project" || echo null; fi
 done
 '''
 
@@ -121,8 +132,8 @@ def _configure(container, token):
 
 
 def _shipped():
-    """The models of the map this checkout installs, for a factory that has no clone yet."""
-    models = json.loads(run(SOURCE / 'bin/factory', 'runtime', 'models'))['data']['omp']
+    """The models of the factory's own seats, for one that has no project yet."""
+    models = json.loads(run(sys.executable, SOURCE / 'factory', 'models', SOURCE))
     return [model for model in models if MODEL.fullmatch(model)]
 
 
@@ -137,7 +148,7 @@ def _omp(name, container, factory):
     """A new client with the models of the one it replaces, which goes only once the factory has the new one."""
     with alone():
         if not _own(container, factory):
-            in_factory(container, f'rm -f {OMP}/models.yml')  # It would work through the forward, even if this fails.
+            in_factory(container, FORGET)  # It would work through the forward, even if this fails.
     _connect(name)
     token = secrets.token_hex(32)
     fresh = f'{factory}.{_digest(token)[:8]}'
@@ -218,6 +229,9 @@ def login(name, only=None):
     if agents:
         raise Refused(f'{name} has {len(agents)} agents open, which would go on with the login they started with. Close them, or '
                       'stop the factory and start it')
+    working = [one['ticket'] for one in runs(container) if one['stands'] == 'works']
+    if working:
+        raise Refused(f'{name} works on {", ".join(working)}; wait until it has ended, or stop the factory and start it')
     does = {'omp': _omp, 'claude': _claude}
     return '\n'.join([*(does[one](name, container, factory) for one in ([only] if only else does)), *pending()])
 
@@ -246,8 +260,8 @@ def models(name):
     container, factory = factory_of(name)
     found = [json.loads(line) for line in in_factory(container, MAPS).splitlines()]
     if not found or None in found:
-        raise Refused(f'no project of {name} in /factory/work or /factory/home says which models it uses; see '
-                      '`factory runtime models` there')
+        raise Refused(f'no project of {name} in /factory/work says which models it uses, or one has a wrong factory.json; see '
+                      '`factory models` there')
     named = {model for one in found for model in one}
     foreign = [model for model in named if not MODEL.fullmatch(model)]
     if foreign:

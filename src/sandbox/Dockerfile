@@ -1,10 +1,9 @@
-# The image of a factory's container (ADR-042): third-party tools at fixed versions, the start program, and no
-# credential. The factory itself is not here: it stays installed in the project's clone. `factory-sandbox image` builds
-# it; a project adds its own toolchain in an image FROM this one.
+# The image of a factory's container (ADR-042): third-party tools at fixed versions, the start program, the factory itself
+# (ADR-056) and no credential. `factory-sandbox image` builds it; a project adds its own toolchain in an image FROM this one.
 FROM ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09 AS system
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
         ca-certificates curl git iproute2 iptables jq less openssh-client openssh-server openssl procps python3 \
-        python3-venv python3-yaml socat unzip util-linux \
+        python3-venv python3-yaml socat sudo unzip util-linux \
     && curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc \
     && echo 'deb [arch=amd64 signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu noble stable' \
         > /etc/apt/sources.list.d/docker.list \
@@ -33,7 +32,12 @@ FROM system
 COPY --from=tools /usr/local/bin/ /usr/local/bin/
 # The inner Docker keeps its data on overlay2: on the containerd snapshotter a new container would lose it
 # (nestybox/sysbox#1021).
-RUN userdel -r ubuntu 2>/dev/null; useradd -m -d /factory/home -s /bin/bash -G docker factory \
+# The agents that write and all code of the project run as builder, who opens neither the runs nor the logins of factory
+# (ADR-056). The numbers are fixed because the data volume outlives an image.
+RUN userdel -r ubuntu 2>/dev/null; useradd -u 1000 -m -d /factory/home -s /bin/bash -G docker factory \
+    && useradd -u 1001 -m -d /factory/builder -s /bin/bash -G docker builder \
+    && printf 'factory ALL=(builder) NOPASSWD: ALL\nDefaults:factory !use_pty\n' > /etc/sudoers.d/factory \
+    && chmod 440 /etc/sudoers.d/factory && visudo -cq \
     && mkdir -p /etc/docker \
     && echo '{"storage-driver": "overlay2", "features": {"containerd-snapshotter": false}}' > /etc/docker/daemon.json
 # A lane starts only through software-factory-lane, so Herdr must not resume agents by itself.
@@ -44,5 +48,7 @@ RUN install -d -o factory -g factory /factory/home/.config /factory/home/.config
 COPY sandbox/factory-start /usr/local/sbin/factory-start
 COPY sandbox/close_panes.py /usr/local/lib/factory-start/close_panes.py
 COPY factorylib /usr/local/lib/factory-start/factorylib
+COPY factory /usr/local/lib/software-factory/factory
+COPY sandbox/factory /usr/local/bin/factory
 EXPOSE 22
 ENTRYPOINT ["/usr/local/sbin/factory-start"]

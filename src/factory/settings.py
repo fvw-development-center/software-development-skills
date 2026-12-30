@@ -147,6 +147,10 @@ class Home:
     def folder(self, project, ticket):
         return self.state / Path(project).name / ticket.lower()
 
+    def jobs(self):
+        """Every run of this machine that has started: its folder and its job."""
+        return [(path.parent, Job.load(path)) for path in sorted(self.state.glob('*/*/job.json'))]
+
 
 def git(project, *command):
     done = subprocess.run(['git', *NO_HOOKS, '-C', str(project), *command], text=True, capture_output=True,
@@ -154,6 +158,13 @@ def git(project, *command):
     if done.returncode:
         raise Trouble(f'git {" ".join(command[:3])}: {done.stderr.strip()[-400:]}')
     return done.stdout
+
+
+def omp_models(folder):
+    """The models that a project's seats use through OMP: those of its factory.json, or the factory's own without one."""
+    path = Path(folder) / FILE
+    seats = Settings.read(path.read_text()).seats if path.is_file() else SEATS
+    return sorted({seat['model'] for seat in seats.values() if seat['harness'] == 'omp'})
 
 
 def open_job(home, project, ticket, start=True):

@@ -1,4 +1,5 @@
 """What a program decides without a model: commits, proofs, settings and what is published."""
+from dataclasses import fields
 import json
 import unittest
 from unittest import mock
@@ -6,7 +7,8 @@ from unittest import mock
 from factory import publish
 from factory.harness import parsed
 from factory.record import Trouble
-from factory.settings import Settings
+from factory.settings import COMMANDS, READERS, SEATS, Settings
+from support import ROOT
 from support.ticket_play import ADR, GOOD, NEW, NOTE, OLD, SETTINGS, TABLE, Play, sh
 
 BUILD = {'src/half.py': GOOD, 'test/unit/test_half.py': NEW, 'docs/README.md': '[[proof]]\n',
@@ -202,6 +204,15 @@ class ReadingTest(Play):
 
 
 class SettingsTest(unittest.TestCase):
+    def test_the_guide_shows_a_file_that_works_and_names_every_setting(self):
+        guide = (ROOT / 'handbook/factory-json.md').read_text()
+        example = guide.split('```json\n')[1].split('```')[0]
+        settings = Settings.read(example)
+        self.assertRegex(settings.proof_example, settings.new_test)
+        self.assertRegex(settings.proof_example, settings.test_file)
+        for name in (*(one.name for one in fields(Settings)), *COMMANDS, *SEATS, *READERS):
+            self.assertIn(f'`{name}`', guide)
+
     def faults(self, **changes):
         with self.assertRaises(Trouble) as refused:
             Settings.read(json.dumps({**SETTINGS, **changes}))

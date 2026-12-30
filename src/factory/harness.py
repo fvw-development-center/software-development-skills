@@ -3,6 +3,7 @@
 An agent is a process that ends when it is done, so nothing has to watch a screen or ask in between."""
 from dataclasses import dataclass, field
 import json
+import os
 from pathlib import Path
 import re
 import shlex
@@ -47,6 +48,12 @@ def parsed(text):
     return None
 
 
+def claude_login():
+    """The token that a factory in a container has of its own (ADR-042); elsewhere Claude Code uses its own login."""
+    held = Path.home() / '.config/software-factory/claude.token'
+    return {'CLAUDE_CODE_OAUTH_TOKEN': held.read_text().split()[0]} if held.is_file() else {}
+
+
 def claude(message, place):
     """Claude Code. It only reads here, with none of the user's own settings or tools."""
     if message.write:
@@ -63,7 +70,8 @@ def claude(message, place):
         command += ['--add-dir', str(folder)]
     try:
         done = subprocess.run([*command, '--output-format', 'json', *session], input=message.text, text=True,
-                              capture_output=True, cwd=message.cwd, timeout=message.minutes * 60)
+                              capture_output=True, cwd=message.cwd, timeout=message.minutes * 60,
+                              env={**os.environ, **claude_login()})
     except subprocess.TimeoutExpired:
         raise Trouble(f'{message.model} did not end after {message.minutes} minutes') from None
     answer = parsed(done.stdout) or {}

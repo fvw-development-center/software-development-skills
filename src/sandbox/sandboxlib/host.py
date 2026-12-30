@@ -36,6 +36,17 @@ def interrupted(number, frame):
     raise Interrupted('interrupted')
 
 
+@contextlib.contextmanager
+def ignoring():
+    """Let a short step end before an interruption: it either happened or it did not."""
+    before = {number: signal.signal(number, signal.SIG_IGN) for number in INTERRUPTIONS}
+    try:
+        yield
+    finally:
+        for number, handler in before.items():
+            signal.signal(number, handler)
+
+
 def run(*command, input=None, errors='strict', seconds=None):
     """What a command prints, line endings included, if it ends in time. Its own diagnostics go to this program's."""
     data = input.encode() if isinstance(input, str) else input

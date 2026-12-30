@@ -13,7 +13,6 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from support import ROOT
-from support.sandbox_docker import copy_run_reader
 
 PROGRAM = ROOT / 'src/sandbox/factory-sandbox'
 sys.path.insert(0, str(PROGRAM.parent))  # As when it runs.
@@ -79,9 +78,12 @@ elif args[0] == 'run':
     name = options('--name')[0]
     state['container'][name] = dict(label=options('--label')[0], labels=options('--label'),
                                     port=options('--publish')[0].split(':')[1],
-                                    image=args[-1], env=options('--env'), network=options('--network')[0], starts=[])
+                                    image=args[-1], env=options('--env'), network=options('--network')[0], starts=[],
+                                    memory=options('--memory')[0], cpus=options('--cpus')[0])
     begin(state['container'][name])
     print(name)
+elif args[0] == 'rename':
+    state['container'][args[2]] = dict(state['container'].pop(args[1]))
 elif args[0] == 'start':
     if not state['container'][args[-1]]['running']:
         begin(state['container'][args[-1]])
@@ -106,7 +108,8 @@ elif args[:2] == ['container', 'inspect']:
         Id=args[2], Name='/' + args[2], Config=dict(Env=found['env'], Image=found['image']),
         State=dict(Running=found['running'], Status='running' if found['running'] else 'exited',
                    StartedAt=str(len(found['starts']) - 1)),
-        HostConfig=dict(PortBindings={{'22/tcp': [dict(HostPort=found['port'])]}} if found['port'] else None),
+        HostConfig=dict(PortBindings={{'22/tcp': [dict(HostPort=found['port'])]}} if found['port'] else None,
+                        Memory=int(found.get('memory', '0').replace('g', '0' * 9)), NanoCpus=int(float(found.get('cpus', 0)) * 1e9)),
         NetworkSettings=dict(Networks={{found['network']: {{}}}}))]))
 elif args[0] == 'exec' and 'curl' in args[-1]:
     factory, = [v.split('=')[1] for v in state['container'][args[4]]['env'] if v.startswith('FACTORY_ID=')]
@@ -164,12 +167,12 @@ class FactoryLifecycleTest(unittest.TestCase):
         self.root = Path(temp.name)
         self.library = self.root / 'src/sandbox/sandboxlib'
         for name in ('src/sandbox/Dockerfile', 'src/sandbox/factory-sandbox', 'src/sandbox/factory-start',
-                     'src/sandbox/close_panes.py', 'src/bin/factorylib/__init__.py', 'src/bin/factorylib/core.py'):
+                     'src/sandbox/close_panes.py', 'src/sandbox/factory', 'src/bin/factorylib/__init__.py', 'src/bin/factorylib/core.py'):
             (self.root / name).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy(ROOT / name, self.root / name)
         shutil.copytree(ROOT / 'src/bin/factorylib/runtime', self.root / 'src/bin/factorylib/runtime',
                         ignore=shutil.ignore_patterns('__pycache__'))
-        copy_run_reader(self.root)
+        shutil.copytree(ROOT / 'src/factory', self.root / 'src/factory', ignore=shutil.ignore_patterns('__pycache__'))
         self.program = self.root / 'src/sandbox/factory-sandbox'
         shutil.copytree(ROOT / 'src/sandbox/sandboxlib', self.library, ignore=shutil.ignore_patterns('__pycache__'))
         (self.library / 'logins.py').write_text(LOGINS)
@@ -300,7 +303,7 @@ class FactoryLifecycleTest(unittest.TestCase):
         self.sandbox('create', 'one', fails='install Sysbox')
         self.assertFalse([call for call in self.docker()['calls'] if call[0] == 'run' or 'create' in call])
 
-    def test_the_image_is_built_once_from_the_start_program_and_the_runtime_adapters_only(self):
+    def test_the_image_is_built_once_from_the_factory_and_the_runtime_adapters_only(self):
         tag = self.sandbox('image').strip()
         self.assertEqual(self.sandbox('image').strip(), tag)
         self.assertEqual(len([call for call in self.docker()['calls'] if call[0] == 'build']), 1)
@@ -310,9 +313,15 @@ class FactoryLifecycleTest(unittest.TestCase):
         with tarfile.open(fileobj=io.BytesIO(context)) as archive:
             names = archive.getnames()
             archive.extractall(self.root / 'image', filter='data')
-        copied = {name for name in names if not name.startswith('factorylib/runtime/')}
-        self.assertEqual(copied, {'Dockerfile', 'sandbox/factory-start', 'sandbox/close_panes.py', 'factorylib/__init__.py',
-                                  'factorylib/core.py'})
+        copied = {name for name in names if not name.startswith(('factorylib/runtime/', 'factory/'))}
+        self.assertEqual(copied, {'Dockerfile', 'sandbox/factory-start', 'sandbox/close_panes.py', 'sandbox/factory',
+                                  'factorylib/__init__.py', 'factorylib/core.py'})
+        # The factory comes with the image, whole.
+        said = subprocess.run([sys.executable, '-c', 'from factory import settings; print(settings.omp_models("."))'], check=True,
+                              capture_output=True, text=True, cwd=self.root / 'image')
+        self.assertIn('openai-codex/', said.stdout)
+        self.assertEqual({name for name in names if name.startswith('factory/prompts/')},
+                         {f'factory/prompts/{path.name}' for path in (ROOT / 'src/factory/prompts').glob('*.md')})
         subprocess.run([sys.executable, '-c', 'from factorylib import runtime; runtime.shell_only'], check=True, cwd=self.root / 'image')
         self.docker(images={tag: {'software-factory.factory-image': 'another'}})
         self.sandbox('image')
@@ -346,6 +355,41 @@ class FactoryLifecycleTest(unittest.TestCase):
         self.assertIn('one', self.docker()['volume'])
         for action in ('start', 'stop', 'attach'):
             self.sandbox(action, 'none', fails='no factory called none')
+
+    def test_an_update_changes_the_container_and_nothing_else(self):
+        self.sandbox('create', 'one', '--memory', '12g', '--cpus', '6')
+        self.sandbox('update', 'one', fails='one runs. Once its work has ended')
+        self.sandbox('stop', 'one')
+        before = self.docker()
+        with (self.root / 'src/sandbox/factory').open('a') as program:
+            program.write('# changed\n')
+        self.assertIn('one runs', self.sandbox('update', 'one'))
+        after = self.docker()
+        self.assertEqual((after['volume'], after['network']), (before['volume'], before['network']))
+        self.assertEqual(list(after['container']), ['one'])
+        old, new = before['container']['one'], after['container']['one']
+        self.assertNotEqual(old['image'], new['image'])
+        for kept in ('label', 'labels', 'port', 'env', 'network'):
+            self.assertEqual(old[kept], new[kept])
+        self.assertEqual((new['memory'], new['cpus']), ('12000000000', '6.0'))
+        self.assertEqual(json.loads((self.library / 'log.json').read_text())[-1], ['resume', 'one'])
+
+    def test_an_update_that_fails_leaves_the_earlier_container(self):
+        self.sandbox('create', 'one')
+        self.sandbox('stop', 'one')
+        before = self.docker()['container']
+        for changes, reason in ((dict(ready=False), 'one did not start'), (dict(fails=['run']), 'docker run')):
+            with self.subTest(changes):
+                self.docker(**changes)
+                self.sandbox('update', 'one', fails=reason)
+                self.docker(ready=True, fails=[])
+                self.assertEqual(self.docker()['container'], before)
+        tag = before['one']['image']
+        self.docker(images={**self.docker()['images'], 'project:1': self.docker()['images'][tag]})
+        self.sandbox('update', 'one', '--image', 'project:1')
+        self.sandbox('stop', 'one')
+        self.sandbox('update', 'one', fails='give the project with --project')
+        self.assertEqual(self.docker()['container']['one']['image'], 'project:1')
 
     def test_the_owner_sees_what_a_start_warns_about(self):
         self.docker(ready='warned')

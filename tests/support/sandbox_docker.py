@@ -39,6 +39,15 @@ elif args[0] == 'exec':
     done = subprocess.run(command, env=environment, cwd=inside)
     sys.exit(done.returncode)
 '''
+# The factory's own program in each: the runs that the test says it has, or nothing that answers.
+FACTORY = f'''#!{sys.executable}
+import json, os, pathlib, sys
+state = json.loads((pathlib.Path(__file__).parents[1] / 'docker.json').read_text())['factories'][os.environ['FACTORY_NAME']]
+if sys.argv[1:] != ['list'] or state.get('runs', []) is None:
+    sys.exit('no answer')
+for run in state.get('runs', []):
+    print(json.dumps(dict(dict(project='/factory/work/shop', title='', question=None), **run)))
+'''
 # The Herdr of each factory: its agents, and what the screen of a pane shows.
 HERDR = f'''#!{sys.executable}
 import json, os, pathlib, sys
@@ -52,19 +61,12 @@ else:
 '''
 
 
-def copy_run_reader(root):
-    """The one module of factorylib that factory-sandbox reads, for a fixture that copies the program to root."""
-    target = root / 'src/bin/factorylib/delivery/ticket/runs.py'
-    target.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copy(ROOT / target.relative_to(root), target)
-
-
 class SandboxFixture(unittest.TestCase):
     def setUp(self):
         temp = TemporaryDirectory(prefix='sandbox-')
         self.addCleanup(temp.cleanup)
         self.base = Path(temp.name).resolve()
-        for name, body in (('bin/docker', DOCKER), ('inside/herdr', HERDR), ('inside/pgrep', '#!/bin/sh\nexit 0\n')):
+        for name, body in (('bin/docker', DOCKER), ('inside/herdr', HERDR), ('inside/factory', FACTORY), ('inside/pgrep', '#!/bin/sh\nexit 0\n')):
             self.script(name, body)
         self.environment = {**os.environ, 'XDG_STATE_HOME': str(self.base / 'state'), 'PATH': f'{self.base}/bin:{os.environ["PATH"]}'}
         self.factories()
