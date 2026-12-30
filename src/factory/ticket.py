@@ -115,7 +115,7 @@ class Ticket:
         facts = once('last-reader-facts', lambda: self.checks.facts(head, 'last-reader', designed))
         text = '\n\n'.join([self.prompts.fill('code-review.md', FACTS=facts), self.prompts.fill('last-reader.md'), *latest])
         head = self.review.rounds('last-reader', 'code', self.last_readers(), {who: text for who in readers['last']},
-                                  'builder', quick, head, families=self.know_it('code-review'), also=self.lists())
+                                  'builder', quick, head, families=self.know_it('code-review'), also=self.lists(last=True))
         head = self.finish(head, quick, thorough)
         once('finished', lambda: self.record.log('FINISHED', head=head) or head)
         self.orchestrator.report()
@@ -144,11 +144,12 @@ class Ticket:
             self.record.finding(item)
         self.record.log('second look: corrected after all', findings=[item['title'] for item in chosen])
         before = head
-        said, dropped, head, still, _ = self.review.corrected('second-look', 'code', 'builder', chosen, check, head)
+        said, dropped, head, still, unsure = self.review.corrected('second-look', 'code', 'builder', chosen, check, head)
 
         def listed_as(*without):
-            return '\n'.join(f'- {item["title"]} ({item["where"]}): {item["reason"]}' for item in chosen
-                             if item['id'] not in without)
+            return '\n'.join(f'- {item["title"]} ({item["where"]}): {item["reason"]}'
+                             + (' Its proof does not run any more, so look closely.' if item['id'] in unsure else '')
+                             for item in chosen if item['id'] not in without)
         if still or not self.checks.tests_only(before, head):  # Whoever knows the old behaviour says what is different now.
             readers = self.c.readers['before']
             head = self.review.rounds('second-look', 'code', readers, {}, 'builder', check, head, since=before,
@@ -165,11 +166,11 @@ class Ticket:
         """Readers whose conversation goes on."""
         return dict.fromkeys(self.c.readers['before'], family)
 
-    def lists(self):
+    def lists(self, last=False):
         """What a reader has to list, and what it is asked for again after corrections."""
+        scenarios = (self.answered, 'Give the list "scenarios" again in full too, as it is now.')
         return {**dict.fromkeys(self.c.readers['before'], (compared, CHANGED)),
-                **dict.fromkeys(self.c.readers['last'],
-                                (self.answered, 'Give the list "scenarios" again in full too, as it is now.'))}
+                **(dict.fromkeys(self.c.readers['last'], scenarios) if last else {})}
 
     def answered(self, answer):
         """The last reader has to answer for every scenario of the ticket."""
@@ -199,7 +200,7 @@ class Ticket:
             read = self.review.rounds(
                 f'final-recheck-{turn}', 'code', self.last_readers(), {}, 'builder', quick, head, since=before,
                 families={**dict.fromkeys(self.c.readers['last'], 'last-reader'), **self.know_it('code-review')},
-                also=self.lists())
+                also=self.lists(last=True))
             if read == head:
                 return head
             head = read
@@ -210,7 +211,7 @@ class Ticket:
             link = once('pull-request', lambda: pull_request(self.place, self.job, head, summary(self.job, self.record)))
         if 'issues' in allowed:
             for f in later:
-                made = once(f'issue-{f["id"]}', lambda: issue(self.job, f, link))
+                made = once(f'issue-{f["id"]}', lambda: issue(self.job, f, link, self.record.state['run']))
                 self.record.finding({'id': f['id'], 'issue': made})
         self.record.log('PUBLISHED' if link else 'READY, NOT PUBLISHED', head=head, link=link,
                         issues_not_filed=0 if 'issues' in allowed else len(later))

@@ -78,9 +78,9 @@ def issue_text(job, item, link):
             f'Pull request: {link or "not opened yet"}\n\n{FOOTER}')
 
 
-def issue(job, item, link):
+def issue(job, item, link, run_id):
     """Files a finding once, also when an earlier try broke off after GitHub had made the issue."""
-    mark = f'<!-- {job.ticket} {job.start[:12]} {item["id"]} -->'  # Another run of the ticket has findings of the same id.
+    mark = f'<!-- {job.ticket} {run_id} {item["id"]} -->'  # Another run of the ticket has findings of the same id.
     known = json.loads(run('gh', 'issue', 'list', '--state', 'all', '--limit', '1000', '--json', 'url,body', cwd=job.project) or '[]')
     made = [one['url'] for one in known if mark in one['body']]
     if made:

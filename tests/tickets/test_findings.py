@@ -105,6 +105,20 @@ class FindingsTest(Play):
         self.play()
         self.assertIn('still shows the problem', self.told['code-review-1-again-fix.1'])
 
+    def test_the_second_try_must_not_undo_what_the_first_one_corrected(self):
+        self.settings['limits']['rounds'] = 1
+        eight = {'kind': 'test', 'path': 'test/unit/test_eight.py', 'content': NEW.replace('half(9), 4', 'half(8), 5')}
+        self.finds('code-review-1-a', self.finding(proof=self.a_test()), self.finding('F2', proof=eight))
+        self.decides('code-review-1-checker', *((f'code-review-1-a-{name}', 'fix_now', 'yes') for name in ('F1', 'F2')))
+        minus = GOOD.replace('n == 0', 'n < 0')
+        self.do('code-review-1-fix.1', {'src/half.py': minus, 'test/unit/test_half.py': MINUS})
+        self.do('code-review-1-again-fix.1', {'src/half.py': GOOD.replace('n // 2', '5 if n == 8 else n // 2'),
+                                              'test/unit/test_half.py': NEW})
+        self.decides('code-review-2-used-up', ('code-review-1-a-F1', 'later', 'rare'))
+        self.play()
+        self.assertNotIn('title F1', self.told['code-review-1-again-fix.1'])
+        self.assertIn('title F1', self.told['code-review-2-used-up'])
+
     def test_a_proof_that_does_not_run_any_more_is_for_its_reader_to_judge(self):
         self.finds('code-review-1-a', self.finding(proof=self.mutant()))
         self.decides('code-review-1-checker', ('code-review-1-a-F1', 'fix_now', 'untested'))
@@ -302,6 +316,17 @@ class SecondLookTest(Play):
         ticket = self.play()
         self.assertIn('Give the list "changed" again', self.told['code-review-2-o'])
         self.assertEqual([c['what'] for c in ticket.record.changes()], ['Halving is slower'])
+
+    def test_a_fault_of_the_correction_needs_no_comparison_with_the_old_code(self):
+        self.put_off()
+        self.says['second-look'] = {'correct': [{'id': 'code-review-1-a-F1', 'reason': 'people do halve -1'}]}
+        self.do('second-look-fix.1', {'src/half.py': 'def half(n):\n    return 0 if n < 0 else 7 if n == 101 else n // 2\n'})
+        self.says['second-look-1-o'] = {'compared': [], 'changed': [], 'findings': [
+            self.finding(proof=self.a_test('new', 'self.assertEqual(half(101), 50)'))]}
+        self.decides('second-look-1-checker', ('second-look-1-o-F1', 'later', 'x'))
+        found = [f for f in self.play().record.findings if f['id'] == 'second-look-1-o-F1']
+        self.assertTrue(found[0]['holds'])
+        self.assertIn('it cannot run there', self.told['second-look-1-checker'])
 
     def test_a_change_that_the_correction_did_not_take_back_stays_on_the_list(self):
         self.says['code-review-1-o'] = {'compared': [], 'changed': [self.CHANGE], 'findings': []}

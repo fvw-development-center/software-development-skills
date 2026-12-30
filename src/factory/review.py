@@ -53,14 +53,15 @@ class Review:
         Returns the commit that came out."""
         families, also, still = {**dict.fromkeys(readers, name), **(families or {})}, also or {}, list(still)
         most, rooms = self.settings.limits['rounds'], {who: f'{families[who]}-{who}' for who in readers}
-        mine, unsure, asked, turn = {}, set(), set(readers if since else first), 0
+        mine, unsure, asked, everybody, turn = {}, {}, set(readers if since else first), True, 0
         while True:
             turn += 1
             step = f'{name}-{turn}'
             self.reading.show(head, since)
             self.orchestrator.in_time()
-            texts = {who: self.again(families[who], mine.get(who), unsure, said, also.get(who)) if since else first[who]
+            texts = {who: self.again(families[who], mine.get(who), unsure.get(who), said, also.get(who)) if since else first[who]
                      for who in readers if who in asked and since != head}  # Nobody reads the same commit twice.
+            everybody = everybody and (turn == 1 or not texts)
             with ThreadPoolExecutor() as pool:
                 jobs = {who: pool.submit(self.agents.ask, f'{step}-{who}', readers[who], rooms[who], text,
                                          also[who][0] if who in also else listed) for who, text in texts.items()}
@@ -68,7 +69,7 @@ class Review:
             for who in also.keys() & answers.keys():
                 self.record.told(who, answers[who])
             # What a program still saw stays open, whatever the readers say.
-            open_ = still + self.checker.decided(step, kind, self.reported(step, answers, head, readers, rooms), head,
+            open_ = still + self.checker.decided(step, kind, self.reported(step, answers, head, readers, rooms, since is None), head,
                                                  {f['id'] for f in still})
             self.record.log(f'{step}: result', findings=sum(len(answer['findings']) for answer in answers.values()),
                             fix_now=[f['title'] for f in open_])
@@ -78,42 +79,42 @@ class Review:
             if not open_:
                 return head
             before = head
-            said, dropped, head, still, unsure = self.corrected(step, kind, author, open_, check, head, turn >= most, guidance)
+            said, dropped, head, still, lost = self.corrected(step, kind, author, open_, check, head, turn >= most, guidance)
             left = [f for f in open_ if f['id'] not in dropped]
             if not left and head == before:  # Everything was dropped after an objection.
                 return head
             if kind == 'code' and all(kind_of(f) == 'mutant' for f in left) and self.checks.tests_only(before, head) \
-                    and not unsure and not self.record.unmet():
+                    and not lost and not self.record.unmet():
                 # Gaps in the tests, closed with tests alone: a program saw it, so nobody has to read again.
                 self.record.log(f'{step}: only tests changed', another_round=bool(still))
                 if not still:
                     return head
-            mine = {who: [f['id'].removeprefix(f'{step}-{who}-') for f in left if f.get('by') == who] for who in readers}
-            # After the first correction everybody looks at the changes; later only who still had something open, and who
-            # keeps a list.
-            since, asked = before, {who for who in readers if turn == 1 or mine[who] or who in also} or set(readers)
+            mine, unsure = ({who: [f['id'].removeprefix(f'{step}-{who}-') for f in some if f.get('by') == who] for who in readers}
+                            for some in (left, [f for f in left if f['id'] in lost]))
+            # Everybody looks at the first corrections; later only who still had something open, and who keeps a list.
+            since, asked = before, {who for who in readers if everybody or mine[who] or who in also} or set(readers)
 
     def corrected(self, step, kind, author, items, check, head, last=False, guidance=''):
         """The author corrects these findings, and gets once more what a program still sees. Returns what it said, the ids
         that were dropped, the commit, what is still open, and the ids whose proof could not be run again."""
-        said, dropped, open_, before = [], set(), items, head
+        said, dropped, open_, unsure, before = [], set(), items, set(), head
         for name in (step, f'{step}-again'):
-            if name != step:
-                self.reading.show(head, before)  # The checker may have to see what the first try did.
-            words, gone = self.authors.correct(name, author, open_, self.checker, last, guidance)
-            head = self.authors.settled(f'{name}-fix', author, check)
-            said, dropped = [*said, words], dropped | gone
-            open_, unsure = self.undone(name, kind, [f for f in open_ if f['id'] not in gone], before, head)
-            guidance = UNDONE
+            # A checker who has to judge an objection sees what the author did.
+            words, gone = self.authors.correct(name, author, open_, self.checker, last, guidance,
+                                               lambda: self.reading.show(self.checks.head(), before))
+            tried, head = head, self.authors.settled(f'{name}-fix', author, check)
+            said, dropped, guidance = [*said, words], dropped | gone, UNDONE
+            if head == tried:
+                open_ = [f for f in open_ if f['id'] not in gone]
+            else:  # Also those that were closed already: this correction can have opened them again.
+                open_, unsure = self.undone(name, kind, [f for f in items if f['id'] not in dropped], head)
             if not open_:
                 break
         return '\n'.join(said), dropped, head, open_, unsure
 
-    def undone(self, step, kind, items, before, head):
-        """Which of these a program still sees: all if nothing was committed, or else those whose proof still holds. And the
-        ids of those whose proof does not run any more, which only a reader can judge."""
-        if head == before:
-            return items, set()
+    def undone(self, step, kind, items, head):
+        """Which of these a program still sees after a correction, because their proof holds, and the ids of those whose
+        proof does not run any more, which only a reader can judge."""
         ran = [f for f in items if kind == 'code' and f.get('holds') and kind_of(f) in ('test', 'mutant')]
         if not ran:
             return [], set()
@@ -124,17 +125,17 @@ class Review:
 
     def again(self, family, mine, unsure, said, also):
         """The text for a reader who sees the corrections."""
-        unsure = [name for name in mine or () if any(one.endswith(f'-{name}') for one in unsure)]
         settled = [only(f, 'id', 'title', 'decision', 'reason') for f in self.record.findings
                    if f.get('decision') in ('later', 'wrong') and f['id'].startswith(f'{family}-')]
         return self.prompts.fill('recheck.md', MINE=dump(mine) if mine else 'none, but look at the changes',
                                  UNSURE=f' The proof of {dump(unsure)} does not run any more, so only you can tell.' if unsure else '',
                                  ALSO=also[1] if also else '', SAID=said[-6000:], SETTLED=dump(settled) if settled else 'none')
 
-    def reported(self, step, answers, head, readers, rooms):
-        """The findings of this round with the result of their proofs. A proof that fails may be corrected once."""
+    def reported(self, step, answers, head, readers, rooms, first):
+        """The findings of this round with the result of their proofs. A proof that fails may be corrected once. In the first
+        reading, what was lost since the ticket began has to have worked before; later it can also be new."""
         items = [{**f, 'id': f'{step}-{who}-{f["id"]}', 'by': who, 'blocks': bool(f.get('blocks')),
-                  'as_before': who in self.settings.readers['before']}
+                  'as_before': who in self.settings.readers['before'], 'worked': first and who in self.settings.readers['before']}
                  for who, answer in answers.items() for f in answer['findings']]
 
         def run(name, some):

@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import threading
 import time
+import uuid
 
 
 class Waiting(Exception):
@@ -44,7 +45,7 @@ class Record:
         self._load()
 
     def _load(self):
-        self.state = self._read('state.json', {'done': {}, 'sessions': {}, 'tokens': {}, 'minutes': 0})
+        self.state = self._read('state.json', {'run': uuid.uuid4().hex, 'done': {}, 'sessions': {}, 'tokens': {}, 'minutes': 0})
         self.findings = self._read('findings.json', [])
         self.owner = self._read('owner.json', {'answers': {}, 'allowed': []})
 

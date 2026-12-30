@@ -211,9 +211,11 @@ class Checks:
         also end with an error because too few bugs were noticed, so that says nothing if every bug has a result."""
         run = self.place.run(self.commands['mutation'].replace('{files}', ','.join(files)), place, minutes=60, name=name)
         report = read_report(self.place.run(f'cat {self.commands["mutation_report"]}', place).out)
+        output = run.text[-3000:]
         if report and run.code and (report[3] or not report[0] + len(report[1])):
-            report = None
-        return report, run.text[-3000:]
+            missed = '\n'.join(report[1][:80]) or 'none'
+            return None, f'{output}\nPlanted bugs without a result: {report[3]}. Missed among the others:\n{missed}'
+        return report, output
 
     def tools(self):
         """Tries the project's commands on the starting commit, so that a wrong one shows now and not after the build.

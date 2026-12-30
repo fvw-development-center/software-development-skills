@@ -64,8 +64,8 @@ class Authors:
                     owner_only=turn > 2 + self.limits['helps'], free='continue')[1]
             self.write(f'{step}-repair-{turn}', seat, self.prompts.fill('repair.md', PROBLEM=problem))
 
-    def correct(self, step, seat, items, checker, last=False, guidance=''):
-        """The author corrects these findings. An objection goes to the checker.
+    def correct(self, step, seat, items, checker, last=False, guidance='', show=lambda: None):
+        """The author corrects these findings. An objection goes to the checker, who then reads what show puts there.
         Returns what the author said and the ids that were dropped."""
         given = dump([{name: f.get(name) for name in ('id', 'title', 'rule', 'where', 'why', 'proof', 'reason', 'output')}
                       for f in items])
@@ -76,6 +76,7 @@ class Authors:
                     if (words := objection(said, f['id']) or short.count(brief) == 1 and objection(said, brief))]
         if not objected:
             return said, set()
+        show()
         dropped = checker.disputed(step, seat, objected)
         stands = [f for f in objected if f['id'] not in dropped]
         if stands:

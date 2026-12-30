@@ -287,7 +287,8 @@ class PublishTest(Play):
         self.assertIn('**Proof** (test, test/unit/test_zero.py)', text)
         self.assertTrue(ticket.record.findings[0]['issue'])
         # GitHub made it, and the run broke off before it could write that down.
-        self.assertEqual(publish.issue(ticket.job, ticket.record.findings[0], None), 'https://github.test/issue/old')
+        self.assertEqual(publish.issue(ticket.job, ticket.record.findings[0], None, ticket.record.state['run']),
+                         'https://github.test/issue/old')
 
 
 class SmallTest(unittest.TestCase):

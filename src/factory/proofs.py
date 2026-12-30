@@ -53,7 +53,8 @@ class Proofs:
             fails, output = self.one(f['proof'], place, self.job.start, f'{step}-{f["id"]}-before')
             said = output[-900:] if fails is False else 'it fails there too, so the ticket did not cause it.' if fails \
                 else f'it cannot run there, so it compares nothing. Use only what both have.\n{output[-900:]}'
-            result[f['id']] = fails is False, f'{result[f["id"]][1]}\n\nThe same test on the code before this ticket: {said}'
+            holds = fails is False or not f.get('worked')  # Otherwise the comparison only tells the checker more.
+            result[f['id']] = holds, f'{result[f["id"]][1]}\n\nThe same test on the code before this ticket: {said}'
 
     def quoted(self, proof, head):
         path, content = str(proof.get('path') or ''), squeezed(str(proof.get('content') or ''))
@@ -99,6 +100,8 @@ class Proofs:
             return None, 'git apply refused the diff: ' + applied.err[-1500:]
         for command in ('types', 'fast_tests', 'tests'):
             run = self.place.run(self.commands[command], place, minutes=20, name=f'{label}-{command}')
+            if run.code in (124, 137):
+                return None, f'{command} had no end with this change. ' + run.text[-1200:]
             if run.code:
                 noticed = 'The changed product does not pass the type check: ' if command == 'types' \
                     else 'The tests notice this change: '
