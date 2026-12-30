@@ -2,6 +2,8 @@
 
 The program moves the ticket and runs every check. Agents write, review and judge. Where the program may not decide, it
 asks the orchestrator, which follows the whole ticket and decides for the owner."""
+import os
+from pathlib import Path
 import re
 import shutil
 import subprocess
@@ -11,14 +13,16 @@ from .authors import Authors
 from .checker import Checker
 from .checks import Checks
 from .orchestrator import Orchestrator
+from .panes import Panes
 from .place import Place
 from .settings import NO_HOOKS
 from .proofs import Proofs
 from .prompts import Prompts
 from .publish import issue, pull_request, summary
 from .reading import Reading
-from .record import Record, Trouble
+from .record import GOING, Record, Trouble
 from .review import CHANGED, Review, compared, listed
+from .telemetry import Telemetry
 
 SCOPES = {
     'epic': 'The epic has no architecture documents yet. Write the overview for the whole epic in {{OVERVIEW}}: its parts, '
@@ -29,16 +33,18 @@ SCOPES = {
 
 
 class Ticket:
-    def __init__(self, job, folder, writer=None):
+    def __init__(self, job, folder, home):
         self.job, self.c = job, job.settings
         self.record = record = Record(folder)
+        self.panes = Panes(job.ticket, record.log)
+        self.telemetry = Telemetry(home.state.parent, {'ticket': job.ticket, 'project': Path(job.project).name})
         self.start_name = f'refs/factory/{job.ticket.lower()}'
         self.raw = folder / 'tmp'
-        self.place, own = Place(self.raw, writer), Place(self.raw)
+        self.place, own = Place(self.raw, home.writer), Place(self.raw)
         self.checks = Checks(record, self.place, job)
         self.prompts = Prompts(job, folder)
         self.reading = Reading(self.raw / 'reading', self.place, self.checks, job)
-        self.agents = Agents(record, job, self.place, own, self.reading.folder)
+        self.agents = Agents(record, job, self.place, own, self.reading.folder, self.panes, self.telemetry)
         self.orchestrator = Orchestrator(record, self.agents, self.prompts, job)
         proofs = Proofs(record, self.place, job, self.checks)
         self.checker = Checker(record, self.agents, self.prompts, proofs, self.orchestrator, job)
@@ -87,9 +93,31 @@ class Ticket:
 
     def run(self):
         """The whole ticket. A finished one publishes what the owner allowed since."""
-        self.record.state['ended'] = False
+        state = self.record.state
+        state['ended'] = False
+        (self.record.folder / GOING).write_text(str(os.getpid()))
+        self.panes.begin(self.record.folder / 'progress.txt')
+        if not state.get('traced'):
+            self.telemetry.head(state['run'], self.job.ticket, self.job.title)
+            state['traced'] = True
         self.work()
-        self.record.state['ended'] = True
+        state['ended'] = True
+
+    def stop(self):
+        """The owner does not want it to go on now. What its agents did since the last finished step is lost."""
+        self.place.end_all()
+        self.record.log('STOPPED, it can go on later')
+        self.end()
+        self.place.end_all()  # Whatever started in between.
+
+    def end(self):
+        """This program is done with it, for now or for good."""
+        self.telemetry.close()
+        if self.record.since:
+            self.record.missing(self.telemetry.lost)
+            (self.record.folder / GOING).unlink(missing_ok=True)
+        self.record.end()
+        self.panes.end(self.record.stands()[0])
 
     def work(self):
         once, start, readers = self.record.once, self.job.start, self.c.readers
@@ -230,8 +258,8 @@ class Ticket:
             kinds[f.get('decision')] = kinds.get(f.get('decision'), 0) + 1
         return {'ticket': self.job.ticket, 'minutes': round(state['minutes']), 'steps_done': len(state['done']),
                 'decided_for_the_owner': len(state.get('decided', [])), 'waiting': state.get('waiting'), 'findings': kinds,
-                'planted_bugs_noticed': state.get('score'), 'tokens': state['tokens'],
-                'allowed': self.record.owner['allowed'], 'last': lines[-1] if lines else None}
+                'planted_bugs_noticed': state.get('score'), 'tokens': self.record.tokens(),
+                'allowed': self.record.owner['allowed'], 'missing_in_langfuse': state.get('missing', 0), 'last': lines[-1] if lines else None}
 
 
 NOTHING = 'Nothing is committed since the design.'

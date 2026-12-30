@@ -53,7 +53,7 @@ def judge(agents, tickets):
     if tickets is None:
         beside = ['its runs could not be read; an older factory needs `factory-sandbox update`']
     else:
-        beside = [shown(f"{one['ticket']} stands still; go on with `factory run {one['ticket']}` in {one['project']}")
+        beside = [shown(f"{one['ticket']} stands still; go on with `factory start {one['ticket']}` in {one['project']}")
                   for one in tickets if one['stands'] == 'stands still']
     states = {agent['state'] for agent in agents}
     unclear = [f'the state of {_named(agent)} is unknown' for agent in agents if agent['state'] not in ('blocked', 'working', 'idle', 'done')]

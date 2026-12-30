@@ -83,6 +83,18 @@ class BringTest(SandboxFixture):
         self.project.commit('Settings')
         self.assertNotIn('factory.json', self.bring())
 
+    def test_its_orchestrator_opens_and_a_failure_of_that_does_not_undo_it(self):
+        mine = '0000000a-0000-4000-8000-00000000000a'
+        self.inside('one', 'factory-id').write_text(mine)
+        self.assertIn('Its orchestrator was not opened', self.bring())  # The stand-in does not know the command.
+        self.empty('one')
+        for original, said in ((mine, True), ('another', False)):
+            self.inside('one', 'factory-id').write_text(original)
+            self.factories(one={'goes on': 'SHOP-T-001 goes on'})
+            with self.subTest(original):
+                self.assertEqual('SHOP-T-001 goes on' in self.bring(), said)
+            self.empty('one')
+
     def test_what_cannot_be_copied_whole_is_refused_before_anything(self):
         for change, undo, reason in (
                 (('config', 'extensions.partialClone', 'origin'), ('config', '--unset', 'extensions.partialClone'), 'partial clone'),

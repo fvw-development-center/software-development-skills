@@ -83,7 +83,7 @@ class Play(unittest.TestCase):
             (self.project / path).parent.mkdir(parents=True, exist_ok=True)
             (self.project / path).write_text(text)
         sh('git init -q -b main . && git config user.name t && git config user.email t@localhost', self.project)
-        places = {'SOFTWARE_FACTORY_RUNS': str(self.root / 'runs'), 'SOFTWARE_FACTORY_COPIES': str(self.root / 'copies'),
+        places = {'XDG_STATE_HOME': str(self.root / 'state'), 'SOFTWARE_FACTORY_RUNS': str(self.root / 'runs'), 'SOFTWARE_FACTORY_COPIES': str(self.root / 'copies'),
                   'GIT_CONFIG_GLOBAL': '/dev/null', 'GIT_CONFIG_NOSYSTEM': '1'}
         self.print = mock.Mock()
         for patch in (mock.patch.dict(HARNESSES, claude=self.agent), mock.patch.dict(os.environ, places),
@@ -142,10 +142,10 @@ class Play(unittest.TestCase):
         self.commit()
         home = Home.here()
         job = open_job(home, self.project, 'toy-t-001')
-        ticket = Ticket(job, home.folder(job.project, job.ticket))
+        ticket = Ticket(job, home.folder(job.project, job.ticket), home)
         self.end()  # Only one program may work on a run, so an earlier one has ended.
         ticket.record.begin()
-        self.end = ticket.record.end
+        self.end = ticket.end
         return ticket
 
     def play(self):
@@ -153,7 +153,7 @@ class Play(unittest.TestCase):
         try:
             ticket.run()
         finally:
-            ticket.record.end()
+            ticket.end()
         return ticket
 
     def copied(self):

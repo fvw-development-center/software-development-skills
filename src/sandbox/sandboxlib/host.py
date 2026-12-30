@@ -16,6 +16,9 @@ ATTEMPTS = 120
 # The terminal closing or a request to end must undo a creation too, as Ctrl-C does.
 INTERRUPTIONS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
 # Without a Herdr there is no pane, and so no lane. One that does not answer may have some.
+UP = '''if command -v factory > /dev/null && [ "$(cat /factory/factory-id)" = "$FACTORY_ID" ]; then
+    exec timeout 120 factory up
+fi'''
 AGENTS = '''pgrep -u "$(id -u)" -x herdr > /dev/null
 case $? in
     0) herdr agent list ;;
@@ -72,6 +75,15 @@ def run(*command, input=None, errors='strict', seconds=None):
 
 def in_factory(container, script, **options):
     return run('docker', 'exec', '--interactive', '--user', 'factory', container, 'sh', '-c', script, **options)
+
+
+def goes_on(container):
+    """What a factory opens and goes on with after a start: the orchestrators, and the tickets that were cut off (ADR-057).
+    One without the program has nothing of the kind, and a copy leaves that to its original."""
+    try:
+        return in_factory(container, UP).strip()
+    except Refused as reason:
+        return f'Its orchestrator was not opened: {reason}. Use `factory up` in it'
 
 
 def factory_of(name):

@@ -138,13 +138,14 @@ class Orchestrator:
         (self.record.folder / 'report.md').write_text(
             (f'Not met, says the last reader:{unmet}\n\n' if unmet else '') + told['report'].strip() + (f'\n\nPut off, but worth a look:{titles}' if titles else '') + '\n')
 
-    def talk(self, text):
-        """The owner talks to it, also while the run goes on. It answers from a copy of its conversation, so the run is
-        not disturbed; what the owner said reaches it with its next decision."""
+    def talk(self, text, owner=True):
+        """The owner talks to it, or the orchestrator of the project asks it something; also while the run goes on. It answers
+        from a copy of its conversation, so the run is not disturbed. Only what the owner said reaches its next decision."""
         state, said = self.record.state, self.record.said()
-        self.record.hear(text)
-        waiting = state.get('waiting')
-        event = self.prompts.fill('talk.md', SAID=text)
+        if owner:
+            self.record.hear(text)
+        waiting = state.get('waiting') if owner else None
+        event = self.prompts.fill('talk.md' if owner else 'ask.md', SAID=text)
         if waiting:
             event += (f'\n\nThe ticket waits for their answer to this: {waiting["question"]}\nThey answer it with: '
                       f'factory answer {self.job.ticket} "..."\n{self.record.ways()}')

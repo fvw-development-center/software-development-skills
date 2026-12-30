@@ -40,14 +40,12 @@ RUN userdel -r ubuntu 2>/dev/null; useradd -u 1000 -m -d /factory/home -s /bin/b
     && chmod 440 /etc/sudoers.d/factory && visudo -cq \
     && mkdir -p /etc/docker \
     && echo '{"storage-driver": "overlay2", "features": {"containerd-snapshotter": false}}' > /etc/docker/daemon.json
-# A lane starts only through software-factory-lane, so Herdr must not resume agents by itself.
+# `factory up` opens what goes on after a start (ADR-057), so Herdr must not resume agents by itself.
 RUN install -d -o factory -g factory /factory/home/.config /factory/home/.config/herdr \
     && printf '[session]\nresume_agents_on_restore = false\n\n[update]\nversion_check = false\n' \
         > /factory/home/.config/herdr/config.toml \
     && chown factory:factory /factory/home/.config/herdr/config.toml
 COPY sandbox/factory-start /usr/local/sbin/factory-start
-COPY sandbox/close_panes.py /usr/local/lib/factory-start/close_panes.py
-COPY factorylib /usr/local/lib/factory-start/factorylib
 COPY factory /usr/local/lib/software-factory/factory
 COPY sandbox/factory /usr/local/bin/factory
 EXPOSE 22

@@ -165,11 +165,10 @@ class FactoryLife(unittest.TestCase):
         self.root = Path(temp.name)
         self.library = self.root / 'src/sandbox/sandboxlib'
         for name in ('src/sandbox/Dockerfile', 'src/sandbox/factory-sandbox', 'src/sandbox/factory-start',
-                     'src/sandbox/close_panes.py', 'src/sandbox/factory', 'src/bin/factorylib/__init__.py', 'src/bin/factorylib/core.py'):
+                     'src/sandbox/factory'):
             (self.root / name).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy(ROOT / name, self.root / name)
-        shutil.copytree(ROOT / 'src/bin/factorylib/runtime', self.root / 'src/bin/factorylib/runtime',
-                        ignore=shutil.ignore_patterns('__pycache__'))
+        (self.root / 'src/bin').mkdir()
         shutil.copytree(ROOT / 'src/factory', self.root / 'src/factory', ignore=shutil.ignore_patterns('__pycache__'))
         self.program = self.root / 'src/sandbox/factory-sandbox'
         shutil.copytree(ROOT / 'src/sandbox/sandboxlib', self.library, ignore=shutil.ignore_patterns('__pycache__'))

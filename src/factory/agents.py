@@ -3,7 +3,7 @@ import re
 import time
 import uuid
 
-from .harness import HARNESSES, Message, parsed
+from .harness import HARNESSES, Message, Said, parsed
 from .record import Trouble
 
 INTERRUPTED = ('You were interrupted while you worked on this. Look at git status and git log for what is already there, '
@@ -14,8 +14,8 @@ ORCHESTRATOR = 'orchestrator'
 class Agents:
     """writer is the place of the agents that write, own that of the ones that only read; reading is what those see."""
 
-    def __init__(self, record, job, writer, own, reading):
-        self.record, self.job, self.reading = record, job, reading
+    def __init__(self, record, job, writer, own, reading, panes, telemetry):
+        self.record, self.job, self.reading, self.panes, self.telemetry = record, job, reading, panes, telemetry
         self.writer, self.own = writer, own
         self.seats, self.limits = job.settings.seats, job.settings.limits
 
@@ -47,19 +47,41 @@ class Agents:
         """One answer from a copy of an agent's conversation. It writes nothing to the run, which may be going on."""
         self.reading.mkdir(parents=True, exist_ok=True)
         session = self.record.state['sessions'].get(session_name) or str(uuid.uuid4())
-        said = self._harness(seat)(self._message('talk', seat, session, text, copy=True), self.own)
+        part = self._begins('talk', seat)
+        said = self._harness(seat)(self._message('talk', seat, session, text, copy=True, env=part.env), self.own)
+        self.telemetry.end(self.record.state['run'], part, text, said)
+        self.record.aside(said.used)
         if not said.text:
             raise Trouble(f'{seat} gives no answer: {said.err[-400:]}')
         return said.text
 
+    def _begins(self, step, seat):
+        return self.telemetry.begin(self.record.state['run'], step, seat, self.seats[seat])
+
     def call(self, step, seat, session_name, text, write=False):
-        """One message to an agent."""
+        """One message to an agent. While it works, live/ holds what it does."""
         session, began = self.session(session_name), time.time()
         self.record.log(f'{step}: {seat} starts', model=self.seats[seat]['model'])
-        message = self._message(step, seat, session, text, **({'cwd': self.job.repo, 'write': True} if write else {}))
-        said = self._harness(seat)(message, self.writer if write else self.own)
+        part = self._begins(step, seat)
+        live = self.own.raw / 'live' / f'{step}-{seat}.txt'
+        live.parent.mkdir(parents=True, exist_ok=True)
+        with live.open('w') as file:
+            def show(line):
+                file.write(f'{line}\n')
+                file.flush()
+            message = self._message(step, seat, session, text, env=part.env, show=show,
+                                    **({'cwd': self.job.repo, 'write': True} if write else {}))
+            show(f'{step}: {seat}, {message.model}\n')
+            pane = self.panes.show(f'{step}: {seat}', live)
+            try:
+                said = self._harness(seat)(message, self.writer if write else self.own)
+            except Trouble as why:
+                self.telemetry.end(self.record.state['run'], part, text, Said(1, '', str(why)))
+                raise
+            finally:
+                self.panes.close(pane)
+        self.telemetry.end(self.record.state['run'], part, text, said)
         self._count(seat, said.used)
-        self.own.raw.mkdir(parents=True, exist_ok=True)
         (self.own.raw / f'{step}-{seat}.txt').write_text(
             f'{text}\n\n===== ANSWER, exit {said.code} =====\n{said.text}\n[stderr]\n{said.err}')
         self.record.log(f'{step}: {seat} ends', seconds=round(time.time() - began), exit=said.code,

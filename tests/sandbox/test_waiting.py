@@ -57,7 +57,7 @@ class WaitingTest(SandboxFixture):
                        two=dict(agents=[agent('idle')], runs=[dict(ticket='DEM-T-002', stands='finished')]))
         said = self.sandbox('list')
         self.assertIn('stands still', self.shows('one'))
-        self.assertIn('go on with `factory run DEM-T-001` in /factory/work/shop', said)
+        self.assertIn('go on with `factory start DEM-T-001` in /factory/work/shop', said)
         self.assertIn('quiet', self.shows('two'))
         self.assertIn('is idle, and may have asked something', said)
         self.assertIn('exited', self.shows('four'))

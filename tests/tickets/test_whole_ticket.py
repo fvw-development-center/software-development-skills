@@ -23,7 +23,7 @@ class WholeTicketTest(Play):
         self.assertNotIn('{{', ''.join(self.told.values()))
         self.assertIn('All is well', (ticket.record.folder / 'report.md').read_text())
         self.assertEqual(sorted(path.name for path in ticket.record.folder.iterdir()),
-                         ['job.json', 'log.jsonl', 'project', 'report.md', 'state.json', 'tmp'])
+                         ['job.json', 'log.jsonl', 'progress.txt', 'project', 'report.md', 'state.json', 'tmp'])
 
     def test_a_finished_run_does_nothing_twice(self):
         self.play()
@@ -211,10 +211,14 @@ class HelpTest(Play):
         self.assertEqual(self.print.call_args.args, ('It waits for you.',))
         self.assertIn('Up or down?', self.told['talk'])
         self.assertEqual((running.record.folder / 'state.json').read_text(), state)
+        self.assertEqual(main(['ask', 'TOY-T-001', 'Which one', 'is cheaper?'], self.project), 0)
+        self.assertIn('It is not the owner', self.told['talk'])
+        self.assertEqual(running.status()['tokens']['asked beside it']['out'], 10)
         running.record.end()
         self.answer('down')
         self.play()
         self.assertIn('I prefer speed', self.told['report'])
+        self.assertNotIn('cheaper', self.told['report'])
 
     def test_the_command_line_names_the_question_and_how_to_answer(self):
         self.settings['limits']['decisions'] = 0

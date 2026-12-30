@@ -60,3 +60,4 @@ Each record gives its status, the date, the context, the options with their trad
 - [ADR-054](ADR-054-a-ticket-session-survives-more-than-one-factory-update.md): A ticket session survives more than one factory update
 - [ADR-055](ADR-055-a-small-program-and-a-deputy-of-the-owner-take-a-ticket-to-its-pull-request.md): A small program and a deputy of the owner take a ticket to its pull request
 - [ADR-056](ADR-056-the-program-comes-with-the-container-and-the-builder-is-another-user.md): The program comes with the container, and the builder is another user
+- [ADR-057](ADR-057-herdr-shows-the-work-and-a-relay-sends-it-to-langfuse.md): Herdr shows the work, and a relay sends it to Langfuse

@@ -2,6 +2,8 @@
 from pathlib import Path
 import re
 
+from .settings import Settings
+
 FOLDER = Path(__file__).resolve().parent / 'prompts'
 # What agents, programs or the owner said. It is filled in last and left as it is, whatever it holds.
 GIVEN = ('FACTS', 'SAID', 'FINDINGS', 'PROBLEM', 'SETTLED', 'EARLIER', 'MINE', 'LATEST')
@@ -23,6 +25,12 @@ class Prompts:
     @staticmethod
     def text(name):
         return (FOLDER / name).read_text().strip()
+
+    @classmethod
+    def plain(cls, name, **values):
+        """A text that belongs to no ticket."""
+        values = {'WORKFLOW': cls.text('workflow.md').replace('{{MIN_SCORE}}', str(Settings.min_score)), **values}
+        return re.sub(r'\{\{([A-Z_]+)\}\}', lambda found: values[found[1]], cls.text(name))
 
     def fill(self, name, **more):
         text, values = self.text(name), {**self.values, **more}

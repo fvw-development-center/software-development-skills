@@ -29,7 +29,7 @@ src/sandbox/factory-sandbox delete sales            # for good, once you type it
 
 The first `create` builds the image, which downloads about 1 GB: the harnesses, Herdr, Bun, `gh` and Docker at fixed versions, and the rest, such as Git and Python, from Ubuntu 24.04. `create` also starts this machine's Langfuse and gives the factory a project of its own in it. Then it gives the factory its [model logins](#model-logins) and its [GitHub login](#github-login), and you approve one for Claude Code and one for GitHub in the browser. If one of these last steps fails the factory stays, and `factory-sandbox telemetry sales` or `factory-sandbox login sales` repeats it.
 
-To have your project in it, [bring it](#bring-a-project-in), also as part of `create`. A project that is only on GitHub can be cloned in the factory instead, into a folder of `/factory/work`: only `/factory` survives a new container, and only there the factory looks for projects. Detach from Herdr as usual, and the factory goes on working. After `stop`, a crash or a reboot of the host, use `start`, then `factory run TICKET` in the project for each ticket that was under way: it goes on from the last finished step. Containers do not start by themselves with the host.
+To have your project in it, [bring it](#bring-a-project-in), also as part of `create`. A project that is only on GitHub can be cloned in the factory instead, into a folder of `/factory/work`: only `/factory` survives a new container, and only there the factory looks for projects. Detach from Herdr as usual, and the factory goes on working. After `stop`, a crash or a reboot of the host, use `start`: every ticket that was under way goes on from its last finished step, and the orchestrators open again. Workspaces that you made yourself in its Herdr are gone. Containers do not start by themselves with the host.
 
 `update` gives a stopped factory a new container from this checkout. Its data, port and limits stay. The earlier container comes back if the new one does not start; after an update that was killed, `start` or `update` puts it right. What you installed by hand outside `/factory` is gone, so [put it in the image](#add-the-projects-own-tools). For a project with its own tools, add `--project PATH` or `--image IMAGE`.
 
@@ -37,23 +37,42 @@ To have your project in it, [bring it](#bring-a-project-in), also as part of `cr
 
 ## Work on a ticket
 
+`factory-sandbox attach sales` opens its Herdr. Each project has a workspace there, such as **shop: orchestrator**, with an agent that you talk to. It writes tickets with you, starts the ones you name, tells you when one is finished or has a question, and knows the records of all of them. The first time, Claude Code shows its own first screens there and then asks whether you trust the project's folder; choose **Yes**, because Enter alone answers no. For a project that you cloned there by hand, open it with `factory up`.
+
+It may start and stop tickets and read their records by itself. **For anything that you have to decide it asks each time**: to publish a result, to pass on what you say to a ticket, to give a run up, to commit or push.
+
+Each ticket that runs has a workspace of its own, such as **SHOP-T-001: works**: on the left its progress, and beside it a pane for every agent at work, which closes when the agent is done. These panes only show the work. Closing one stops nothing, and what you type there reaches nobody. To tell a ticket something, tell your orchestrator.
+
+You can do the same yourself, in any pane:
+
 ```sh
-src/sandbox/factory-sandbox attach sales  # then, in a pane of its Herdr:
 cd /factory/work/shop
 factory ready SHOP-T-001                 # checks that a run can start, without any model
 factory allow SHOP-T-001 pull_request    # without it the result stays in the factory
-factory run SHOP-T-001                   # also to go on after an interruption
-factory answer SHOP-T-001 "yes, ..."     # if it has a question; then run it again
+factory start SHOP-T-001                 # also to go on after an interruption
+factory answer SHOP-T-001 "yes, ..."     # if it has a question; then start it again
+factory talk SHOP-T-001 "..."            # ask its own orchestrator, or tell it something
+factory stop SHOP-T-001                  # it does not go on now, but can later
+factory drop SHOP-T-001                  # give the run up, such as after you changed the ticket
 factory status SHOP-T-001
+factory desk                             # opens your orchestrator again after you closed it
 ```
 
-A run goes on when you detach from Herdr. One that you start through `attach sales bash` ends with that terminal.
+A ticket goes on when you detach, and also when you close the pane that you started it from.
 
 The project describes itself in a [`factory.json`](factory-json.md). The factory reads it, like the ticket, from the main branch on GitHub. `factory` alone prints all commands.
 
 **Two users work there.** The program, its records and the logins belong to `factory`. The agents that write code, and the project's own commands, run as `builder`, in copies under `/factory/copies`, and cannot open the home of `factory`. This stops mistakes, not an attack: `builder` may use the container's Docker, because tests need it, and could read everything in the container through it. So put a factory only on repositories you trust with the tokens you give it.
 
 The memory and processor limits, and one of 16384 processes, cover the factory and the containers of its tests together. The proxies of your Docker configuration are not passed on, because they may hold a login.
+
+## See the work in Langfuse
+
+Each factory sends what its agents do to a project of its own in this machine's Langfuse, at http://localhost:3037: every prompt, answer, tool use and token count. A run of a ticket is one trace with the ticket's name, and below it is a part for each message to an agent, such as `build.1: builder`. **It holds the full texts, so treat it as private as the code.** The user `builder` never gets the key.
+
+If Langfuse does not answer, the ticket goes on. `factory status` and the ticket's report say how much is missing there. The program counts tokens by itself too, so that number is always complete.
+
+Input, output and cached input are the same in both. Langfuse's *total* and cost for Claude are too high, because it counts what Claude Code writes to its cache twice.
 
 ## Bring a project in
 
@@ -62,7 +81,7 @@ src/sandbox/factory-sandbox create sales --project ~/code/shop    # its image, a
 src/sandbox/factory-sandbox bring sales ~/code/shop               # into a factory that runs
 ```
 
-`bring` copies every local branch and tag with its history, pushed or not, to `/factory/work/shop`. Then it sets `origin` if the factory's login can use it, and says so if the project has no `factory.json` yet. **It only reads your checkout, and runs nothing of it.** Work there stays yours: `bring` is for the first time, and later changes travel through GitHub.
+`bring` copies every local branch and tag with its history, pushed or not, to `/factory/work/shop`. Then it sets `origin` if the factory's login can use it, says so if the project has no `factory.json` yet, and opens its orchestrator. **It only reads your checkout, and runs nothing of it.** Work there stays yours: `bring` is for the first time, and later changes travel through GitHub.
 
 It names what stays, without contents: uncommitted and untracked files, ignored files such as `.env`, stashes, notes, submodules and local Git settings. Each ticket works in fresh copies of what is committed, so an ignored file does not reach it. If the tests need an `.env`, let [`commands.setup`](factory-json.md) write one with values that are only for tests, and never a real login.
 
@@ -97,7 +116,7 @@ src/sandbox/factory-sandbox withdrawn               # after you withdrew old Cla
 
 The list of models starts as those this checkout's factory uses by itself. When a project's `factory.json` names others, `models` shows them and asks you. It adds only models the gateway offers, and takes none away.
 
-`login` replaces a login that expired or may have leaked. For these two it refuses while the factory works, because its agents would go on with the old one. Claude Code has no command to withdraw a token, so do that in the settings of your Claude account. `list` shows the ones that wait, with the date and time you opened the approval, until you confirm with `withdrawn`. An approval you gave up is there too, because only your account shows whether it made a token. If a login is cut just as the factory receives its token, `list` asks you to repeat it before you withdraw any.
+`login` replaces a login that expired or may have leaked. For these two it refuses while a ticket works, because its agents would go on with the old one. Your orchestrator does too: close it with `/exit` and use `factory desk` afterwards. Claude Code has no command to withdraw a token, so do that in the settings of your Claude account. `list` shows the ones that wait, with the date and time you opened the approval, until you confirm with `withdrawn`. An approval you gave up is there too, because only your account shows whether it made a token. If a login is cut just as the factory receives its token, `list` asks you to repeat it before you withdraw any.
 
 After a reboot of the host, `start` also brings back the gateway and the forward. If the agents on OMP stop answering, repeat `start` and see `journalctl --user -u software-factory-gateway`. All factories and the host spend the same subscriptions.
 
