@@ -186,6 +186,7 @@ class Ticket:
             if not commit:
                 return head
             told = self.branch.join(name, commit)
+            self.reading.show(self.checks.head())
             text = self.prompts.fill('design-again.md', WHO=', '.join(waited) or 'another ticket', TOLD=told)
             self.authors.write(name, 'architect', text)
             before, head = head, self.authors.settled(name, 'architect', self.designs)
