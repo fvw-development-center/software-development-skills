@@ -164,7 +164,7 @@ Each factory has its own login of `gh`, which Git uses too. `factory-sandbox` ru
 - **Node** from `.nvmrc` or `.node-version`, else `engines.node`: an exact version, a major, or major and minor.
 - **pnpm** from `packageManager` in `package.json`, at an exact version. **npm** is the one inside that Node.
 
-This machine downloads both from nodejs.org and the npm registry and checks them against their checksums. Anything else, such as a range, Yarn, or a lock file of pnpm without `packageManager`, is refused with what to change. A project with only npm's lock file needs no `packageManager`, only the version of Node.
+This machine downloads both from nodejs.org and the npm registry and checks them against their checksums. From pnpm 12 on that is two files, and a hash in `packageManager` covers only the first; the program itself is checked against the registry. Anything else, such as a range, Yarn, or a lock file of pnpm without `packageManager`, is refused with what to change. A project with only npm's lock file needs no `packageManager`, only the version of Node.
 
 For other tools, build an image from the one `factory-sandbox image` names, and pass it to `create`, also with `--project`:
 

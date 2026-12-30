@@ -30,8 +30,12 @@ RUN ln -s /opt/node-v{node}-linux-x64/bin/node /opt/node-v{node}-linux-x64/bin/n
     && test "$(node --version)" = v{node}
 '''
 PNPM = '''ADD pnpm.tgz /opt/pnpm/
-RUN chmod -R a+rX /opt/pnpm && chmod 755 /opt/pnpm/package/{program} && ln -s /opt/pnpm/package/{program} /usr/local/bin/pnpm
+{native}RUN chmod -R a+rX /opt/pnpm && chmod 755 /opt/pnpm/package/{program} && ln -s /opt/pnpm/package/{program} /usr/local/bin/pnpm
 '''
+NATIVE = '''ADD native.tgz /opt/pnpm-native/
+RUN mv /opt/pnpm-native/package/pnpm /opt/pnpm/package/pnpm && rm -r /opt/pnpm-native
+'''
+EXE = '@pnpm/exe.linux-x64'  # Since pnpm 12 this holds the program, and the package pnpm only what belongs to it.
 LAST = 'RUN test "$(cd / && {name} --version)" = {version}\n'
 
 
@@ -129,28 +133,38 @@ def _node(asked):
     return version, npm, archive
 
 
-def _pnpm(version, declared_hash):
-    """The archive of a pnpm, checked against the registry and the project's own hash, and its program."""
+def _registered(name, version):
+    """The archive of a package, checked against the registry."""
     try:
-        listed = json.loads(fetch(f'https://registry.npmjs.org/pnpm/{version}'))['dist']['integrity']
+        listed = json.loads(fetch(f'https://registry.npmjs.org/{name}/{version}'))['dist']['integrity']
         wanted = [base64.b64decode(one.removeprefix('sha512-'), validate=True) for one in listed.split() if one.startswith('sha512-')]
     except (ValueError, KeyError, TypeError, AttributeError):
         wanted = []
     if len(wanted) != 1:
-        raise Refused(f'the npm registry has no usable checksum of pnpm {version}')
-    archive = fetch(f'https://registry.npmjs.org/pnpm/-/pnpm-{version}.tgz')
+        raise Refused(f'the npm registry has no usable checksum of {name} {version}')
+    archive = fetch(f'https://registry.npmjs.org/{name}/-/{name.rpartition("/")[2]}-{version}.tgz')
     if hashlib.sha512(archive).digest() != wanted[0]:
-        raise Refused(f'pnpm {version} is not the file that the npm registry names')
+        raise Refused(f'{name} {version} is not the file that the npm registry names')
+    return archive
+
+
+def _pnpm(version, declared_hash):
+    """The archive of a pnpm, checked against the registry and the project's own hash, its program, and the archive that holds
+    the program if that is another one."""
+    archive, native = _registered('pnpm', version), None
     if declared_hash and hashlib.new(declared_hash[0], archive).hexdigest() != declared_hash[1]:
         raise Refused(f'pnpm {version} is not the file whose hash packageManager declares')
     try:
         with tarfile.open(fileobj=io.BytesIO(archive), mode='r:gz') as opened:
-            program = json.load(opened.extractfile('package/package.json'))['bin']['pnpm'].removeprefix('./')
+            package = json.load(opened.extractfile('package/package.json'))
+        program = package['bin']['pnpm'].removeprefix('./')
+        if program == 'pnpm' and package['optionalDependencies'][EXE] == version:
+            native = _registered(EXE, version)
     except (tarfile.TarError, OSError, ValueError, KeyError, TypeError, AttributeError):
         program = ''
-    if not re.fullmatch(r'[A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+)*\.[a-z]+', program):
+    if not native and not re.fullmatch(r'[A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+)*\.[a-z]+', program):
         raise Refused(f'pnpm {version} does not say where its program is')
-    return archive, program
+    return archive, program, native
 
 
 def _context(files):
@@ -172,8 +186,10 @@ def image(base, files):
     context = {'node.tar.gz': archive}
     recipe = RECIPE.format(base=base, node=node)
     if manager == 'pnpm':
-        context['pnpm.tgz'], program = _pnpm(version, declared_hash)
-        recipe += PNPM.format(program=program)
+        context['pnpm.tgz'], program, native = _pnpm(version, declared_hash)
+        if native:
+            context['native.tgz'] = native
+        recipe += PNPM.format(program=program, native=NATIVE if native else '')
     if manager:
         recipe += LAST.format(name=manager, version=version or npm)
     digest = hashlib.sha256(json.dumps([recipe, *(hashlib.sha256(content).hexdigest() for content in context.values())]).encode()).hexdigest()[:16]
