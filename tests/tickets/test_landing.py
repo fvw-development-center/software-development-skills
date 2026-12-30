@@ -176,6 +176,18 @@ class LandingTest(Play):
         self.assertEqual(self.merges()[0][-1], ticket.checks.head())
         self.assertEqual(len(self.opened), 2)
         self.assertEqual(self.calls[-1], 'after-2-report')
+        self.assertFalse(ticket.reading.folder.exists())
+
+    def test_whoever_decides_about_failed_checks_sees_the_files_of_that_commit(self):
+        self.allow('pull_request')
+        self.play()  # It ended, and what the readers saw was cleared away.
+        self.checks = red()
+        self.way('after-1', 'again', 'the port was taken')
+        self.does['after-1-orchestrator'] = 'grep -q "def half" src/half.py && test -f CHANGE.patch && touch ../seen'
+        self.then = [self.shows(GREEN)]
+        ticket = self.lands()
+        self.assertTrue((ticket.reading.folder.parent / 'seen').exists())
+        self.assertEqual(ticket.record.stands()[0], 'merged')
 
     def test_a_correction_that_was_cut_off_goes_on_before_the_main_branch_is_looked_at(self):
         self.checks = red()
