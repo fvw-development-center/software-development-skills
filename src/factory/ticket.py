@@ -12,6 +12,7 @@ from .authors import Authors
 from .branch import Branch
 from .checker import Checker
 from .checks import Checks
+from .landing import Landing, left
 from .line import Line
 from .orchestrator import Orchestrator
 from .others import Others
@@ -53,6 +54,7 @@ class Ticket:
         self.authors = Authors(record, self.agents, self.prompts, self.checks, self.orchestrator, self.c.limits)
         self.review = Review(record, self.agents, self.prompts, self.checks, proofs, self.checker, self.authors,
                              self.orchestrator, self.reading, self.c)
+        self.landing = Landing(self)
 
     def ready(self):
         """Everything a run needs, checked without a model: a copy for the ticket whose full check passes."""
@@ -104,41 +106,53 @@ class Ticket:
         self.panes.end(self.record.stands()[0])
 
     def work(self):
-        once, start, readers = self.record.once, self.job.start, self.c.readers
+        """A finished ticket does not go through its steps again, only through what came up since."""
+        state = self.record.state
+        if not state.get('head'):
+            state['head'] = self.build()
+            self.record.save()
+        head = self.landing.on_top(state['head'])
+        self.record.once('finished', lambda: self.record.log('FINISHED', head=head) or head)
+        self.orchestrator.report()
+        self.publish(head)
+        self.landing.merge(head)
+
+    def quick(self, head, step):
+        return self.checks.build(head, step, thorough=False) if head != self.record.state['designed'] else NOTHING
+
+    def thorough(self, head, step):
+        """With the full check and the planted bugs: once on the build, once on the finished ticket, once on each main branch that
+        it takes in, and never twice on one commit."""
+        state = self.record.state
+        if head == state.get('accepted'):
+            return None
+        problem = self.checks.build(head, step) if head != state['designed'] else NOTHING
+        if not problem:
+            state['accepted'] = head
+        return problem
+
+    def build(self):
+        """From the ticket to the commit that every reader and every check accepts."""
+        state, once, start, readers = self.record.state, self.record.once, self.job.start, self.c.readers
         once('ready', self.ready)
         self.reading.show(start)
         designed = self.clear(self.design())
 
-        def quick(head, step):
-            return self.checks.build(head, step, thorough=False) if head != designed else NOTHING
-
-        def thorough(head, step):
-            """With the full check and the planted bugs: once on the build, once on the finished ticket, and never twice on
-            one commit."""
-            if head == self.record.state.get('accepted'):
-                return None
-            problem = self.checks.build(head, step) if head != designed else NOTHING
-            if not problem:
-                self.record.state['accepted'] = head
-            return problem
-
+        state['designed'] = designed
         self.authors.write('build', 'builder', self.prompts.fill('build.md'))
-        head = self.authors.settled('build', 'builder', thorough)
+        head = self.authors.settled('build', 'builder', self.thorough)
         once('build-holds', lambda: self.others.hold(self.checks.code(head)))
         facts = once('code-review-facts', lambda: self.checks.facts(head, 'code-review', designed))
         first = {**{who: self.prompts.fill('code-review.md', FACTS=facts) for who in readers['code']},
                  **{who: self.prompts.fill('before.md', FACTS=facts) for who in readers['before']}}
-        head = self.review.rounds('code-review', 'code', {**readers['code'], **readers['before']}, first, 'builder', quick, head,
+        head = self.review.rounds('code-review', 'code', {**readers['code'], **readers['before']}, first, 'builder', self.quick, head,
                                   also=self.lists())
-        head, latest = self.second_look(head, quick)
+        head, latest = self.second_look(head, self.quick)
         facts = once('last-reader-facts', lambda: self.checks.facts(head, 'last-reader', designed))
         text = '\n\n'.join([self.prompts.fill('code-review.md', FACTS=facts), self.prompts.fill('last-reader.md'), *latest])
         head = self.review.rounds('last-reader', 'code', self.last_readers(), {who: text for who in readers['last']},
-                                  'builder', quick, head, families=self.know_it('code-review'), also=self.lists(last=True))
-        head = self.current(self.finish(head, quick, thorough), quick, thorough)
-        once('finished', lambda: self.record.log('FINISHED', head=head) or head)
-        self.orchestrator.report()
-        self.publish(head)
+                                  'builder', self.quick, head, families=self.know_it('code-review'), also=self.lists(last=True))
+        return self.finish(head)
 
     def design(self):
         """The reviewed design. The first ticket of an epic designs the whole of it."""
@@ -173,7 +187,7 @@ class Ticket:
             before, head = head, self.authors.settled(name, 'architect', self.designs)
             readers = self.c.readers['design']
             head = self.review.rounds(f'{name}-review', 'design', readers, {}, 'architect', self.designs, head, since=before,
-                                      families=dict.fromkeys(readers, 'design-review'), said=MOVED.format(what='design'))
+                                      families=dict.fromkeys(readers, 'design-review'), said=self.moved('design'))
 
     def second_look(self, head, check):
         """The orchestrator may still have something corrected that the checker put off, or that works differently now.
@@ -208,6 +222,10 @@ class Ticket:
         """Readers whose conversation goes on."""
         return dict.fromkeys(self.c.readers['before'], family)
 
+    @staticmethod
+    def moved(what):
+        return MOVED.format(what=what)
+
     def know_all(self):
         """The same for all of the last readers."""
         return {**dict.fromkeys(self.c.readers['last'], 'last-reader'), **self.know_it('code-review')}
@@ -234,38 +252,16 @@ class Ticket:
             return f'A scenario that is not met needs a finding that says what is wrong: {sorted(fresh)}.'
         return listed(answer)
 
-    def current(self, head, quick, thorough):
-        """The ticket on top of what was merged meanwhile, with the full checks again. It is read again if its own change is
-        not the same any more."""
-        turn, once = 0, self.record.once
-        while True:
-            turn += 1
-            name = f'main-{turn}'
-            commit = self.record.state['done'].get(name) or self.branch.newer()
-            if not commit:
-                return head
-            once(name, lambda: commit)
-            own = once(f'{name}-own', lambda: self.checks.own_change(head))
-            torn = self.branch.join(name, commit)
-            if torn:
-                self.authors.write(name, 'builder', self.prompts.fill('join.md', TORN=left(torn)))
-            before, head = head, self.authors.settled(name, 'builder', thorough)
-            if self.checks.own_change(head) == own:
-                continue
-            read = self.review.rounds(f'{name}-review', 'code', self.last_readers(), {}, 'builder', quick, head, since=before,
-                                      families=self.know_all(), also=self.lists(last=True), said=MOVED.format(what='change'))
-            head = read if read == head else self.finish(read, quick, thorough, f'{name}-final')
-
-    def finish(self, head, quick, thorough, name='final'):
+    def finish(self, head, name='final'):
         """The full check and the planted bugs on the finished ticket. A correction that changes the product is read once
         more."""
         turn = 0
         while True:
             turn += 1
-            before, head = head, self.authors.settled(f'{name}-{turn}', 'builder', thorough)
+            before, head = head, self.authors.settled(f'{name}-{turn}', 'builder', self.thorough)
             if head == before or self.checks.tests_only(before, head):
                 return head
-            read = self.review.rounds(f'{name}-recheck-{turn}', 'code', self.last_readers(), {}, 'builder', quick, head,
+            read = self.review.rounds(f'{name}-recheck-{turn}', 'code', self.last_readers(), {}, 'builder', self.quick, head,
                                       since=before, families=self.know_all(), also=self.lists(last=True))
             if read == head:
                 return head
@@ -276,6 +272,7 @@ class Ticket:
         if 'pull_request' in allowed:
             link = once(f'pull-request-{head}', lambda: pull_request(self.place, self.job, head, summary(self.job, self.record)))
             self.record.state['link'] = link
+            self.record.save()  # Other tickets read it there.
         if 'issues' in allowed:
             for f in later:
                 made = once(f'issue-{f["id"]}', lambda: issue(self.job, f, link, self.record.state['run']))
@@ -294,11 +291,6 @@ class Ticket:
                 'waits_for': state.get('waits', []), 'findings': kinds,
                 'planted_bugs_noticed': state.get('score'), 'tokens': self.record.tokens(),
                 'allowed': self.record.owner['allowed'], 'missing_in_langfuse': state.get('missing', 0), 'last': lines[-1] if lines else None}
-
-
-def left(torn):
-    return (f' Git could not join these files and left both versions in them, in a merge that is not finished: {", ".join(torn)}. '
-            'Join them so that what each side wants still holds, and commit that merge.' if torn else '')
 
 
 NOTHING = 'Nothing is committed since the design.'

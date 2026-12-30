@@ -110,9 +110,9 @@ class Play(unittest.TestCase):
         if said is None:
             said = {'architect': 'READY', 'builder': 'READY', 'orchestrator': {'report': 'All is well.', 'look_at': []}
                     }.get(message.seat, NONE)
-            if re.fullmatch(r'(last-reader|.*final-recheck-\d+|main-\d+-review)-\d+-c(-again)?', step):
+            if re.fullmatch(r'(last-reader|.*final-recheck-\d+|after-\d+-review)-\d+-c(-again)?', step):
                 said = {'scenarios': [{'scenario': 'Halve a number', 'met': True}], 'findings': []}
-            elif re.fullmatch(r'(code-review|second-look|last-reader|.*final-recheck-\d+|main-\d+-review)-\d+-o(-again)?', step):
+            elif re.fullmatch(r'(code-review|second-look|last-reader|.*final-recheck-\d+|after-\d+-review)-\d+-o(-again)?', step):
                 said = {'compared': [], 'changed': [], 'findings': []}
             elif step == 'second-look':
                 said = {'correct': []}

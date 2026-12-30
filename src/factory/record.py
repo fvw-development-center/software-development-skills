@@ -236,10 +236,13 @@ class Record:
         self.save()
         self.log('the owner answered', key=waiting['key'], answer=text)
 
-    def allow(self, what):
-        """Also while the run goes on, which reads it when it needs it and writes nothing there."""
+    def allow(self, what, yes=True):
+        """Also while the run goes on, which reads it when it needs it and writes nothing there. A merge needs its pull request."""
         self.owner = self._read('owner.json', self.owner)
-        self.owner['allowed'] = sorted({*self.owner['allowed'], *what})
+        allowed = {*self.owner['allowed'], *what} if yes else {*self.owner['allowed']} - {*what}
+        if 'merge' in allowed and 'pull_request' not in allowed:
+            raise Trouble('a merge needs a pull request, so allow or forbid both')
+        self.owner['allowed'] = sorted(allowed)
         self._write('owner.json', self.owner)
 
     def allowed(self):

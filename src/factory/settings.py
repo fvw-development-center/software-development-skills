@@ -53,6 +53,7 @@ class Settings:
     failed_tests: str           # the pattern in the output of a run whose tests ran and failed
     commands: dict
     base: str = 'main'          # the branch that tickets start from and go back to
+    merge: str = 'squash'       # how a pull request is merged, if the owner allows that: squash, merge or rebase
     protected: list = field(default_factory=lambda: ['guards/', '.githooks/', '.github/'])
     not_mutated: list = field(default_factory=list)
     mutated: str = ''           # a pattern of the files that the tool for planted bugs can read; empty for all
@@ -91,6 +92,7 @@ class Settings:
         faults += [f'commands.{name} is missing: {means}' for name, means in COMMANDS.items() if not commands.get(name)]
         faults += [f'commands.{name} is not a setting' for name in commands if name not in COMMANDS]
         faults += [f'limits.{name} is not a setting' for name in given.get('limits') or {} if name not in LIMITS]
+        faults += ['merge has to be squash, merge or rebase'] if given.get('merge', 'squash') not in ('squash', 'merge', 'rebase') else []
         if faults:
             raise Trouble(f'{FILE}: ' + '; '.join(faults))
         settings = cls(**given)

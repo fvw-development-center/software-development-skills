@@ -137,7 +137,7 @@ class ManyTest(Play):
         ticket = self.play()
         self.assertEqual(self.calls[done:], [])  # Its own change is the same, so nobody reads it again.
         self.assertNotEqual(ticket.checks.head(), first)
-        self.assertIn('main-1-check-1: full check', [one['step'] for one in ticket.record.lines()])
+        self.assertIn('after-1-check-1: full check', [one['step'] for one in ticket.record.lines()])
         self.assertIn('third', self.held(ticket, 'src/third.py'))
         self.assertEqual(ticket.record.state['accepted'], ticket.checks.head())
         ticket.record.state['link'] = 'one'
@@ -153,27 +153,27 @@ class ManyTest(Play):
         done = len(self.calls)
         third = THIRD['src/third.py']
         self.merged({'src/half.py': third, 'test/unit/test_third.py': THIRD['test/unit/test_third.py'].replace('src.third', 'src.half')})
-        self.do('main-1.1', {'src/half.py': GOOD + third})
+        self.do('after-1.1', {'src/half.py': GOOD + third})
         ticket = self.play()
-        self.assertEqual(self.calls[done], 'main-1.1')
-        self.assertEqual(set(self.calls[done + 1:]), {'main-1-review-1-c', 'main-1-review-1-o'})
-        self.assertIn('both versions in them, in a merge that is not finished: src/half.py', self.told['main-1.1'])
+        self.assertEqual(self.calls[done], 'after-1.1')
+        self.assertEqual(set(self.calls[done + 1:]), {'after-1-review-1-c', 'after-1-review-1-o'})
+        self.assertIn('both versions in them, in a merge that is not finished: src/half.py', self.told['after-1.1'])
         self.assertEqual(self.held(ticket, 'src/half.py'), GOOD + third)
 
     def test_what_breaks_the_ticket_on_the_new_main_branch_goes_to_the_builder(self):
         self.play()
         self.merged({'guards/rule': 'strict', 'test/unit/test_all.py': THIRD['test/unit/test_third.py'].replace('src.third', 'src.half')})
-        self.do('main-1-repair-1.1', {'src/half.py': GOOD + THIRD['src/third.py']})
+        self.do('after-1-repair-1.1', {'src/half.py': GOOD + THIRD['src/third.py']})
         self.play()
-        self.assertIn('full check fails', self.told['main-1-repair-1.1'])
-        self.assertIn('main-1-review-1-c', self.calls)
+        self.assertIn('full check fails', self.told['after-1-repair-1.1'])
+        self.assertIn('after-1-review-1-c', self.calls)
 
     def test_a_decision_record_with_a_number_that_is_taken_is_refused(self):
         ticket = self.copied()
         self.merged({'docs/adr/ADR-001-other.md': ADR, 'docs/README.md': '# Index\n[[adr/ADR-001-other]]\n'})
         sh(self.does['design.1'], ticket.job.repo)
         self.assertIsNone(ticket.checks.design(ticket.checks.head(), False))
-        self.assertEqual(ticket.branch.join('main-1', ticket.branch.newer()), [])
+        self.assertEqual(ticket.branch.join('after-1', ticket.branch.newer()), [])
         self.assertIn('ADR-001-half.md has the number of docs/adr/ADR-001-other.md', ticket.checks.design(ticket.checks.head(), False))
 
     def test_a_design_has_to_name_its_files(self):

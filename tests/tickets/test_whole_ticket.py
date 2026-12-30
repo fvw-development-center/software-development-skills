@@ -229,7 +229,12 @@ class HelpTest(Play):
         self.assertEqual(main(['answer', 'toy-t-001', 'stop'], self.project), 0)
         self.assertEqual(main(['run', 'toy-t-001'], self.project), 4)
         self.assertEqual(main(['run', 'toy-t-009'], self.project), 1)
-        self.assertEqual(main(['allow', 'toy-t-001', 'merge'], self.project), 2)
+        self.assertEqual(main(['allow', 'toy-t-001', 'deploy'], self.project), 2)
+        self.assertEqual(main(['allow', 'toy-t-001', 'merge'], self.project), 1)  # Only together with a pull request.
+        self.assertEqual(main(['allow', 'toy-t-001', 'merge', 'pull_request'], self.project), 0)
+        self.assertEqual(main(['forbid', 'toy-t-001', 'pull_request'], self.project), 1)
+        self.assertEqual(main(['forbid', 'toy-t-001', 'merge'], self.project), 0)
+        self.assertEqual(self.ticket().record.allowed(), ['pull_request'])
 
     def listed(self):
         self.assertEqual(main(['list'], self.project), 0)

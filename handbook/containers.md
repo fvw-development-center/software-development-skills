@@ -48,7 +48,7 @@ You can do the same yourself, in any pane:
 ```sh
 cd /factory/work/shop
 factory ready SHOP-T-001                 # checks that a run can start, without any model
-factory allow SHOP-T-001 pull_request    # without it the result stays in the factory
+factory allow SHOP-T-001 pull_request    # without it the result stays in the factory; see below
 factory start SHOP-T-001                 # also to go on after an interruption
 factory answer SHOP-T-001 "yes, ..."     # if it has a question; then start it again
 factory talk SHOP-T-001 "..."            # ask its own orchestrator, or tell it something
@@ -62,11 +62,21 @@ A ticket goes on when you detach, and also when you close the pane that you star
 
 The project describes itself in a [`factory.json`](factory-json.md). The factory reads it, like the ticket, from the main branch on GitHub. `factory` alone prints all commands.
 
+**You decide what gets out, for each ticket.** Tell your orchestrator, or use `factory allow` with one or more of these. `factory forbid` takes them back.
+
+| Allowed | The factory |
+|---|---|
+| `pull_request` | pushes the ticket's branch and opens its pull request |
+| `issues` | files an issue for each finding that was put off |
+| `merge` | merges the pull request. Needs `pull_request` |
+
+It merges only the version that was read and checked, on the newest main branch, when all checks on GitHub are green. If those fail, it has the cause corrected or asks you. It also asks you first if a scenario is not met or a proven fault was put off. If your repository demands a person's review, you merge.
+
 **Many tickets can run at the same time.** Name them all to your orchestrator, or start them with one `factory start`. There is no fixed number.
 
 - A ticket that depends on an unfinished one starts after that is merged. Say so in its note, in a line such as `Dependencies: SHOP-T-001`.
-- If the designs of two tickets change the same file, the later one waits before it builds, until the other is merged. `factory list` and its workspace say `waits for SHOP-T-001`. **It is your merge that lets it go on.** Then its design is checked again with the new code.
-- After a merge, start the finished tickets whose pull requests are still open once more, or let your orchestrator do it. They take in the change, repeat their checks and update the pull request.
+- If the designs of two tickets change the same file, the later one waits before it builds, until the other is merged. `factory list` and its workspace say `waits for SHOP-T-001`. **The merge of the other one lets it go on,** yours or the factory's. Then its design is checked again with the new code.
+- After a merge, start the finished tickets whose pull requests are still open once more, or let your orchestrator do it. They take in the change, repeat their checks and update the pull request. Those that the factory may merge do it by themselves.
 - Full test suites and planted bugs of all tickets wait in one line. One runs for every 4 processors and 4 GB that the container has, so give a factory for many tickets more of both.
 - Agents run tests whenever they want, so the tests must be able to run twice at once: no fixed ports or container names.
 
