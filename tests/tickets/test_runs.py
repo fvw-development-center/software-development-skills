@@ -187,6 +187,8 @@ class RunsTest(Play):
         said = given[given.index('--append-system-prompt') + 1]
         self.assertNotIn('{{', said)
         self.assertIn('at least 80% of them', said)
+        self.assertIn('Only a clear yes to this text counts', said)
+        self.assertIn('with templates for the notes, near tickets/ or', said)
 
     def test_the_orchestrator_opens_once_it_has_a_login_and_goes_on_with_its_conversation(self):
         token, opened = self.root / '.config/software-factory/claude.token', []
