@@ -1,7 +1,7 @@
 """The orchestrator that the owner talks to: Claude Code in a pane, for one project (ADR-057).
 
-It writes tickets with the owner, starts them and follows them. It starts at once and works in auto mode, where Claude Code
-looks at what it does instead of asking. What only the owner may give is listed here, and is asked each time in every mode."""
+It writes tickets with the owner, starts them and follows them. In a container it starts at once and works in auto mode, where
+Claude Code looks at what it does instead of asking. What only the owner may give is listed here, and is asked each time in every mode."""
 import json
 import os
 from pathlib import Path
@@ -22,14 +22,16 @@ from .trust import trust
 FREE = ['Bash(factory ready *)', 'Bash(factory start *)', 'Bash(factory stop *)', 'Bash(factory wait)', 'Bash(factory list)',
         'Bash(factory status *)', 'Bash(factory ask *)', 'Bash(factory forbid *)', 'Bash(git fetch)', 'Bash(git pull --ff-only)']
 # Reading GitHub is free. These words change something there, and these groups are for keys, settings or anything at all.
-CHANGES = ('archive autolink cancel clone close comment create delete delete-asset deploy-key develop disable edit enable fork lock '
-           'merge pin ready rename reopen rerun revert review run set-default sync transfer unarchive unlock unpin update-branch '
+CHANGES = ('archive autolink cancel clone close comment create delete delete-asset deploy-key disable edit enable fork lock merge new '
+           'pin ready rename reopen rerun revert review set-default sync transfer unarchive unlock unpin update-branch '
            'upload').split()
 GROUPS = ('agent-task alias api auth cache codespace config copilot discussion extension gist gpg-key preview project secret skill '
           'ssh-key variable').split()
+COMMITS = ('commit', 'push', 'merge', 'cherry-pick', 'revert', 'rebase', 'am')
 OWNER = [*(f'Bash(*factory {word} *)' for word in ('allow', 'answer', 'talk', 'drop')),
-         *(f'Bash(git {some}{word}{end})' for word in ('commit', 'push') for some in ('', '* ') for end in ('', ' *')),
-         *(f'Bash(gh * {word}{end})' for word in CHANGES for end in ('', ' *')), *(f'Bash(gh {group} *)' for group in GROUPS)]
+         *(f'Bash(git {some}{word}{end})' for word in COMMITS for some in ('', '* ') for end in ('', ' *')),
+         *(f'Bash(gh * {word}{end})' for word in CHANGES for end in ('', ' *')), *(f'Bash(gh {group} *)' for group in GROUPS),
+         'Bash(gh *workflow run *)', 'Bash(gh *issue develop *)']
 AROUND = ('Doing in a way that the permission rules do not recognize what they ask the owner about: factory allow, answer, talk or '
           'drop, a commit, a push or a change on GitHub, such as through a script, another program, a variable or a request of its '
           'own; and writing in any way in the records of the runs, {}')
@@ -48,14 +50,14 @@ def settings(project):
         return None
 
 
-def command(project, seat, tickets, session, runs):
+def command(project, seat, tickets, session, runs, mode='manual'):
     known = any(Path.home().glob(f'.claude/projects/*/{session}.jsonl'))
     # In auto mode it may change files in every folder it sees, and what the owner said is in the records of the runs.
     allowed = {'permissions': {'allow': [*FREE, *([f'Edit({tickets}**)'] if tickets else [])], 'ask': OWNER,
                                'deny': [f'Edit(/{runs}/**)']},
                'autoMode': {'hard_deny': ['$defaults', AROUND.format(runs)]}}
     return ['claude', '--model', seat['model'], '--effort', seat['effort'], '--restricted', '--strict-mcp-config',
-            '--tools', TOOLS, '--settings', json.dumps(allowed), '--permission-mode', 'auto', '--add-dir', str(runs),
+            '--tools', TOOLS, '--settings', json.dumps(allowed), '--permission-mode', mode, '--add-dir', str(runs),
             '--append-system-prompt', Prompts.plain('desk.md', TICKETS=tickets or 'the folder that AGENTS.md names', RUNS=str(runs), PROJECT=project.name),
             '--resume' if known else '--session-id', session, HELLO]
 
@@ -81,7 +83,7 @@ def desk(home, project):
     telemetry = Telemetry(home.state.parent, {'project': project.name})
     signal.signal(signal.SIGINT, lambda *_: None)  # Ctrl-C is for Claude Code, which gets it too.
     try:
-        run(command(project, seat, tickets, kept.read_text(), runs), cwd=project, env={
+        run(command(project, seat, tickets, kept.read_text(), runs, 'auto' if contained else 'manual'), cwd=project, env={
             **os.environ, **telemetry.env('claude', {'step': 'desk', 'agent': 'orchestrator'}), **claude_login()})
     finally:
         telemetry.close()

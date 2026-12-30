@@ -177,16 +177,18 @@ class RunsTest(Play):
         self.assertEqual(len(went), 1)  # The tickets do not depend on Herdr.
 
     def test_the_orchestrator_has_to_ask_for_what_only_the_owner_gives(self):
-        given = desk.command(self.project, SEATS['orchestrator'], 'tickets/', 'an-id', self.root / 'runs')
+        given = desk.command(self.project, SEATS['orchestrator'], 'tickets/', 'an-id', self.root / 'runs', 'auto')
         said = json.loads(given[given.index('--settings') + 1])
         rules = said['permissions']
         asked = [rule[5:-1] for rule in rules['ask']]
         for only in ('factory allow T-1 merge', '/usr/local/bin/factory answer T-1 yes', 'factory talk T-1 no', 'factory drop T-1',
                      'git push', 'git push origin main', 'git -C /x push', 'git commit -m x', 'git -C /x commit -m x',
-                     'gh pr merge 5', 'gh pr -R a/b merge 5', 'gh pr create', 'gh issue close 3', 'gh workflow run ci',
+                     'gh pr merge 5', 'gh pr -R a/b merge 5', 'gh pr create', 'gh issue close 3', 'gh pr new', 'gh workflow run ci',
+                     'git merge other', 'git cherry-pick abc', 'git revert abc', 'gh issue develop 3',
                      'gh api -X PUT repos/a/b/pulls/5/merge', 'gh auth token', 'gh secret set KEY'):
             self.assertTrue([rule for rule in asked if fnmatchcase(only, rule)], only)
         for free in ('gh pr list --state all', 'gh pr view 5 --json mergeable', 'gh pr checks 5', 'gh issue list', 'gh run view 7 --log',
+                     'gh -R a/b run view 7', 'gh pr list --base develop', 'git merge-base a b', 'git branch --merged',
                      'git log --oneline', 'git status', 'factory list', 'factory wait'):
             self.assertFalse([rule for rule in asked if fnmatchcase(free, rule)], free)
         around = said['autoMode']['hard_deny']
@@ -221,6 +223,7 @@ class RunsTest(Play):
             (self.root / f'.claude/projects/p/{session}.jsonl').touch()
             self.assertEqual(main(['desk'], self.project), 0)
         self.assertEqual([call[-3:-1] for call, _ in opened], [['--session-id', session], ['--resume', session]])
+        self.assertEqual([call[call.index('--permission-mode') + 1] for call, _ in opened], ['auto', 'auto'])
         self.assertEqual(opened[0][1]['CLAUDE_CODE_OAUTH_TOKEN'], 'a-token')
         kept = json.loads((self.root / '.claude.json').read_text())
         self.assertTrue(kept['hasCompletedOnboarding'])
@@ -229,9 +232,11 @@ class RunsTest(Play):
 
     def test_outside_a_container_claude_code_asks_the_owner_itself(self):
         self.commit()
-        with mock.patch.dict(os.environ, {'HOME': str(self.root)}), mock.patch.object(desk, 'run'), \
+        with mock.patch.dict(os.environ, {'HOME': str(self.root)}), mock.patch.object(desk, 'run') as opened, \
                 mock.patch.object(desk, 'settings', lambda _: None):
             self.assertEqual(main(['desk'], self.project), 0)
+        given = opened.call_args.args[0]
+        self.assertEqual(given[given.index('--permission-mode') + 1], 'manual')
         self.assertFalse((self.root / '.claude.json').exists())
 
 
