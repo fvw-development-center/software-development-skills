@@ -81,7 +81,7 @@ class Agents:
                     raise Trouble(f'{seat} gives no answer: {(said.text + said.err)[-400:]}')
                 time.sleep(self.limits['retry_seconds'] * silent)
                 continue
-            fault = 'It was not one JSON object that a program can read.' if answer is None else wrong(answer)
+            fault = 'It was not one JSON object that a program can read.' if answer is None else self._fault(answer, wrong)
             if not fault:
                 return answer
             bad += 1
@@ -89,6 +89,13 @@ class Agents:
                 raise Trouble(f'{seat} gives no usable answer: {fault}')
             message = (f'Your answer cannot be used. {fault} Send the complete answer again as one valid JSON object and '
                        'nothing else.')
+
+    @staticmethod
+    def _fault(answer, wrong):
+        try:
+            return wrong(answer)
+        except (AttributeError, KeyError, TypeError, ValueError):  # A list where an object should be, and the like.
+            return 'It does not have the form that was asked for.'
 
     def write(self, step, seat, session_name, text):
         """One message to an agent that writes: what it said, and whether it says that it is ready."""

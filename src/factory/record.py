@@ -27,7 +27,12 @@ def now():
 
 
 def first_word(text):
-    return (text.strip().lower().split() or [''])[0].strip('.,:;')
+    return (text.strip().lower().split() or [''])[0].strip('.,:;!')
+
+
+def ends(answer):
+    """Only the word alone ends a run: an answer such as "stop at the first error" is about the work."""
+    return answer.strip(' \t\n.!').lower() == 'stop'
 
 
 class Record:
@@ -35,10 +40,13 @@ class Record:
         self.folder = Path(folder)
         self.folder.mkdir(parents=True, exist_ok=True)
         self.lock = threading.RLock()
+        self.since = None
+        self._load()
+
+    def _load(self):
         self.state = self._read('state.json', {'done': {}, 'sessions': {}, 'tokens': {}, 'minutes': 0})
         self.findings = self._read('findings.json', [])
         self.owner = self._read('owner.json', {'answers': {}, 'allowed': []})
-        self.since = None
 
     def _read(self, name, empty):
         path = self.folder / name
@@ -62,6 +70,7 @@ class Record:
             fcntl.flock(self.held, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError:
             raise Trouble('this run is already going on in another process') from None
+        self._load()  # Another program may have gone on with the run since this one looked.
         self.since = time.time()
 
     def end(self):
@@ -86,8 +95,13 @@ class Record:
             print(json.dumps(line, ensure_ascii=False)[:400], flush=True)
 
     def lines(self, name='log.jsonl'):
-        path = self.folder / name
-        return [json.loads(line) for line in path.read_text().splitlines() if line.strip()] if path.exists() else []
+        path, lines = self.folder / name, []
+        for line in path.read_text().splitlines() if path.exists() else []:
+            try:
+                lines.append(json.loads(line))
+            except ValueError:  # Cut off when the machine stopped.
+                continue
+        return lines
 
     def said(self):
         return self.lines('said.jsonl')
@@ -107,21 +121,34 @@ class Record:
         self.save()
         return result
 
-    def ask_owner(self, key, question, choices):
+    def ask_owner(self, key, question, choices, free=None):
+        """choices: word -> what it means; free: the word that a text without one of them stands for, if there is one.
+        Returns the word and all that the owner said."""
         if key in self.owner['answers']:
             answer = self.owner['answers'][key]['answer']
-            if first_word(answer) == 'stop':
+            if ends(answer):
                 raise Stopped(f'the owner stopped it at "{key}"')
-            return answer
-        self.state['waiting'] = {'key': key, 'question': question, 'choices': choices}
+            first = first_word(answer)
+            return first if first in choices else free, answer
+        self.state['waiting'] = {'key': key, 'question': question, 'choices': choices, 'free': free}
         self.save()
         self.log('WAITING FOR THE OWNER', question=question, choices=choices)
         raise Waiting(question)
+
+    def ways(self):
+        """How the question that waits can be answered."""
+        waiting = self.state['waiting']
+        lines = [f'  {word}: {means}' for word, means in waiting['choices'].items()] + ['  stop: the ticket ends here']
+        return 'Begin the answer with one of these words:\n' + '\n'.join(lines) + (
+            f'\nAny other text means {waiting["free"]}.' if waiting['free'] else '')
 
     def answer(self, text):
         waiting = self.state.get('waiting')
         if not waiting:
             raise Trouble('nothing is waiting for an answer')
+        first = first_word(text)
+        if not ends(text) and first not in waiting['choices'] and (first == 'stop' or not waiting['free']):
+            raise Trouble(f'this answer is not clear, so the question still waits. {self.ways()}\nTo end the ticket, say only stop.')
         self.owner['answers'][waiting['key']] = {**waiting, 'answer': text, 'at': now()}
         self._write('owner.json', self.owner)
         self.state['waiting'] = None
@@ -129,8 +156,13 @@ class Record:
         self.log('the owner answered', key=waiting['key'], answer=text)
 
     def allow(self, what):
+        """Also while the run goes on, which reads it when it needs it and writes nothing there."""
+        self.owner = self._read('owner.json', self.owner)
         self.owner['allowed'] = sorted({*self.owner['allowed'], *what})
         self._write('owner.json', self.owner)
+
+    def allowed(self):
+        return self._read('owner.json', self.owner)['allowed']
 
     def finding(self, item):
         """Add a finding, or bring its line up to date."""
@@ -146,9 +178,25 @@ class Record:
     def put_off(self):
         return [f for f in self.findings if f.get('decision') == 'later']
 
-    def changes(self, items=()):
-        """What works differently than before the ticket, by intention or not, as the reader of the old behaviour told."""
+    def told(self, who, answer):
+        """The newest lists of a reader: what works differently than before, and which scenarios are met."""
         with self.lock:
-            known = self.state.setdefault('changes', {})
-            known.update({item['id']: item for item in items})
-            return list(known.values())
+            if 'changed' in answer:
+                self.state.setdefault('changes', {})[who] = [
+                    {**change, 'id': f'changed-{who}-{change["id"]}'} for change in answer['changed']]
+            if 'scenarios' in answer:
+                self.state.setdefault('scenarios', {})[who] = answer['scenarios']
+
+    def restored(self, ids):
+        """These changes were taken back."""
+        for who, changes in self.state.get('changes', {}).items():
+            self.state['changes'][who] = [change for change in changes if change['id'] not in ids]
+
+    def changes(self):
+        """What works differently than before the ticket, by intention or not."""
+        return [change for changes in self.state.get('changes', {}).values() for change in changes]
+
+    def unmet(self):
+        """The scenarios that a last reader does not see met."""
+        return sorted({str(s.get('scenario')) for scenarios in self.state.get('scenarios', {}).values()
+                       for s in scenarios if s.get('met') is not True})

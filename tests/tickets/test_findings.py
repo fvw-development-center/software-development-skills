@@ -2,8 +2,8 @@
 import unittest
 
 from factory.publish import summary
-from factory.record import Waiting
-from support.ticket_play import GOOD, MINUS, NEW, OLD, Play
+from factory.record import Trouble, Waiting
+from support.ticket_play import ADR, GOOD, MINUS, NEW, OLD, Play
 
 
 class FindingsTest(Play):
@@ -51,6 +51,7 @@ class FindingsTest(Play):
         self.assertIn('the ticket has no negative numbers', self.told['code-review-1-objection'])
         self.assertNotIn('code-review-2-a', self.calls)
         self.assertIn('(proven, src/half.py:1). Why later: rare', summary(ticket.job, ticket.record))
+        self.assertIn('although a proof held: 1\n  - title F2 (src/half.py:1). Why wrong: true, none', summary(ticket.job, ticket.record))
 
     def test_a_gap_in_the_tests_that_tests_alone_close_needs_no_new_round(self):
         self.finds('code-review-1-a', self.finding(proof=self.mutant()))
@@ -63,13 +64,67 @@ class FindingsTest(Play):
         self.assertEqual(log.count('planted bugs"'), 2)
         self.assertIn('"another_round": false', log)
 
-    def test_a_gap_that_stays_open_gets_a_new_round(self):
+    def test_a_gap_that_stays_open_goes_back_to_the_builder(self):
         self.finds('code-review-1-a', self.finding(proof=self.mutant()))
         self.decides('code-review-1-checker', ('code-review-1-a-F1', 'fix_now', 'untested'))
-        self.do('code-review-1-fix.1', {
-            'test/unit/test_half.py': NEW + '    def test_two(self): self.assertEqual(half(2), 1)\n'})
+        two = NEW + '    def test_two(self): self.assertEqual(half(2), 1)\n'
+        self.do('code-review-1-fix.1', {'test/unit/test_half.py': two})
+        self.do('code-review-1-again-fix.1', {
+            'test/unit/test_half.py': two + '    def test_seven(self): self.assertEqual(half(7), 3)\n'})
         self.play()
+        self.assertIn('still shows the problem', self.told['code-review-1-again-fix.1'])
+        self.assertNotIn('code-review-2-a', self.calls)
+
+    def test_a_finding_for_which_nothing_changed_is_not_corrected(self):
+        """The builder says that it is ready and changes nothing, at first or for good."""
+        self.settings['limits']['rounds'] = 1
+        self.finds('code-review-1-a', self.finding(proof=self.a_test()))
+        self.decides('code-review-1-checker', ('code-review-1-a-F1', 'fix_now', 'yes'))
+        self.decides('code-review-2-used-up', ('code-review-1-a-F1', 'later', 'rare'))
+        ticket = self.play()
+        self.assertIn('nothing was committed', self.told['code-review-1-again-fix.1'])
         self.assertIn('code-review-2-a', self.calls)
+        self.assertIn('Findings corrected: 0\n- Left for later: 1', summary(ticket.job, ticket.record))
+
+    def test_the_same_in_the_design_review(self):
+        rule = {'kind': 'quote', 'path': 'AGENTS.md', 'content': 'Never lose a remainder silently.'}
+        self.finds('design-review-1-a', self.finding(proof=rule))
+        self.decides('design-review-1-checker', ('design-review-1-a-F1', 'fix_now', 'yes'))
+        self.design('design-review-1-again-fix.1', **{'docs/adr/ADR-001-half.md': ADR + 'It is told.\n'})
+        self.play()
+        self.assertIn('design-review-2-a', self.calls)
+
+    def test_an_objection_may_use_the_short_id(self):
+        self.finds('code-review-1-a', self.finding(proof=self.a_test()))
+        self.decides('code-review-1-checker', ('code-review-1-a-F1', 'fix_now', 'yes'))
+        self.says['code-review-1-fix.1'] = 'OBJECTION F1: the ticket has no negative numbers\nREADY'
+        self.decides('code-review-1-objection', ('code-review-1-a-F1', 'wrong', 'true, none'))
+        self.assertEqual(self.play().record.findings[0]['decision'], 'wrong')
+
+    def test_an_answer_of_the_wrong_form_is_asked_for_again_before_it_is_kept(self):
+        self.finds('code-review-1-a', self.finding(proof='see src/half.py'))
+        self.says['code-review-1-b'] = {'findings': ['F1']}
+        self.play()
+        self.assertIn('must be an object', self.told['code-review-1-a-again'])
+        self.assertIn('each with its own "id"', self.told['code-review-1-b-again'])
+
+    def test_a_new_agent_that_takes_over_a_correction_gets_the_whole_task(self):
+        self.finds('code-review-1-a', self.finding(proof=self.a_test()))
+        self.decides('code-review-1-checker', ('code-review-1-a-F1', 'fix_now', 'yes'))
+        self.says['code-review-1-fix.1'] = 'STOPPED: lost'
+        self.way('code-review-1-fix.1-stopped', 'restart', 'look at the sign')
+        self.do('code-review-1-fix.2', {'src/half.py': GOOD.replace('n == 0', 'n < 0'), 'test/unit/test_half.py': MINUS})
+        self.play()
+        for text in ('You are the only developer', 'title F1', 'look at the sign'):
+            self.assertIn(text, self.told['code-review-1-fix.2'])
+
+    def test_a_scenario_that_is_not_met_is_said_first(self):
+        self.says['last-reader-1-c'] = {'scenarios': [{'scenario': 'Halve a number', 'met': False}],
+                                        'findings': [self.finding(blocks=False)]}
+        self.decides('last-reader-1-checker', ('last-reader-1-c-F1', 'later', 'unproven'))
+        ticket = self.play()
+        self.assertIn('**Not met, says the last reader:**\n  - Halve a number', summary(ticket.job, ticket.record))
+        self.assertIn('Halve a number', self.told['report'].split('does not see met')[1])
 
     def test_what_worked_before_is_shown_and_its_proof_runs_on_the_old_code(self):
         self.build(**{'src/math.py': 'def add(a, b): return a + b + 1\n',
@@ -82,16 +137,25 @@ class FindingsTest(Play):
         self.assertRegex(self.told['code-review-1-checker'], r'on the code before this ticket: [^"]*OK')
         self.assertNotIn('worked before ticket', self.told['code-review-1-a'])
 
+    def test_what_did_not_work_before_either_is_no_loss(self):
+        fails = {'kind': 'test', 'path': 'test/unit/test_old.py', 'content': OLD.replace(', 3)', ', 9)')}
+        self.says['code-review-1-o'] = {'compared': ['adding'], 'changed': [], 'findings': [self.finding(proof=fails)]}
+        self.finds('code-review-1-proofs-o')
+        self.decides('code-review-1-checker', ('code-review-1-o-F1', 'later', 'old'))
+        self.assertFalse(self.play().record.findings[0]['holds'])
+        self.assertIn('the ticket did not cause it', self.told['code-review-1-proofs-o'])
+
 
 class LastRoundTest(Play):
     def open_after_the_last_round(self, turns):
+        """The builder tries, and the proof goes on showing the fault. No reader has to say so again."""
         self.settings['limits']['rounds'] = 1
+        self.finds('code-review-1-a', self.finding(proof=self.a_test()))
+        self.decides('code-review-1-checker', ('code-review-1-a-F1', 'fix_now', 'yes'))
         for turn in turns:
             step = f'code-review-{turn}'
-            self.finds(f'{step}-a', self.finding(proof=self.a_test(f'n{turn}')))
-            self.decides(f'{step}-checker', (f'{step}-a-F1', 'fix_now', 'yes'))
             self.do(f'{step}-fix.1', {'src/half.py': GOOD + f'# try {turn}\n'})
-            self.says[f'{step}-used-up'] = {'decisions': [{'id': f'{step}-a-F1', 'decision': 'fix_now', 'reason': 'common'}],
+            self.says[f'{step}-used-up'] = {'decisions': [{'id': 'code-review-1-a-F1', 'decision': 'fix_now', 'reason': 'common'}],
                                             'question': f'Negative numbers go wrong, try {turn}.'}
 
     def test_a_serious_fault_after_the_last_round_gets_one_more_round_and_then_the_owner(self):
@@ -104,8 +168,12 @@ class LastRoundTest(Play):
         with self.assertRaises(Waiting):
             self.play()
         self.assertEqual(self.calls, before)
+        with self.assertRaisesRegex(Trouble, 'not clear'):
+            self.answer('Yes, do it later')
         self.answer('later')
-        last = self.play().record.findings[-1]
+        ticket = self.play()
+        self.assertNotIn('title F1', self.told.get('second-look', ''))  # What the owner decided is not looked at again.
+        last = ticket.record.findings[-1]
         self.assertEqual((last['decision'], last['settled_by']), ('later', 'owner'))
         self.assertEqual(self.calls.count('build.1'), 1)
 
@@ -120,7 +188,6 @@ class LastRoundTest(Play):
 
     def test_what_does_no_serious_harm_is_written_down_and_nobody_waits(self):
         self.settings['limits']['rounds'] = 0
-        self.settings['readers']['design'] = {}
         self.finds('code-review-1-a', self.finding(proof=self.a_test(), when='32 clicks in a row'),
                    self.finding('F2', proof=self.mutant()))
         both = [f'code-review-1-a-{name}' for name in ('F1', 'F2')]
@@ -161,20 +228,37 @@ class SecondLookTest(Play):
         self.put_off()
         self.says['second-look'] = {'correct': [
             {'id': 'code-review-1-a-F1', 'reason': 'people do halve -1'},
-            {'id': 'code-review-1-o-C1', 'reason': 'the ticket never asked for that'}]}
+            {'id': 'changed-o-C1', 'reason': 'the ticket never asked for that'}]}
         self.do('second-look-fix.1', {'src/half.py': GOOD.replace('n == 0', 'n < 0'), 'test/unit/test_half.py': MINUS})
         ticket = self.play()
         self.assertEqual([(f['decision'], f['settled_by']) for f in ticket.record.findings], [('fix_now', 'orchestrator')] * 2)
         for step in ('second-look-fix.1', 'last-reader-1-c'):
             self.assertIn('people do halve -1', self.told[step])
             self.assertIn('the ticket never asked for that', self.told[step])
-        self.assertIn('+    if n < 0', (sum_of := self.told_change(ticket)), sum_of)
+        self.assertIn('Works differently than before: 0', summary(ticket.job, ticket.record))
         before = list(self.calls)
         self.play()
         self.assertEqual(self.calls, before)
 
-    def told_change(self, ticket):
-        return ticket.checks.git(f'diff {ticket.job.start} HEAD')
+    def test_the_list_of_changes_is_that_of_the_product_as_it_is_now(self):
+        self.finds('code-review-1-a', self.finding(proof=self.a_test()))
+        self.decides('code-review-1-checker', ('code-review-1-a-F1', 'fix_now', 'yes'))
+        self.says['code-review-1-o'] = {'compared': [], 'changed': [self.CHANGE], 'findings': []}
+        self.do('code-review-1-fix.1', {'src/half.py': GOOD.replace('n == 0', 'n < 0'), 'test/unit/test_half.py': MINUS})
+        self.says['code-review-2-o'] = {'compared': [], 'findings': [], 'changed': [
+            {**self.CHANGE, 'what': 'Halving is slower'}]}
+        ticket = self.play()
+        self.assertIn('Give the list "changed" again', self.told['code-review-2-o'])
+        self.assertEqual([c['what'] for c in ticket.record.changes()], ['Halving is slower'])
+
+    def test_what_it_names_and_nobody_corrects_stays_open(self):
+        self.put_off()
+        self.settings['limits']['rounds'] = 0
+        self.says['second-look'] = {'correct': [{'id': 'code-review-1-a-F1', 'reason': 'people do halve -1'}]}
+        self.decides('last-reader-1-used-up', ('code-review-1-a-F1', 'later', 'rare'))
+        ticket = self.play()
+        self.assertEqual(ticket.record.findings[0]['decision'], 'later')
+        self.assertNotIn('people do halve -1', self.told['last-reader-1-c'])
 
     def test_the_checker_looks_at_an_objection_with_the_facts_it_needs(self):
         self.put_off()

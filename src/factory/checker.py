@@ -1,6 +1,6 @@
 """The checker: an agent that neither wrote nor reviewed decides about every finding, and its decision counts."""
 from .orchestrator import dump
-from .proofs import kind_of
+from .proofs import kind_of, proper
 
 DECISIONS = ('fix_now', 'later', 'wrong')
 QUOTE = '"quote": in "path" and "content" the file and the exact text of the {what}, and in "example" {example}.'
@@ -23,9 +23,10 @@ def deciding(ids):
     def wrong(answer):
         given = [d for d in answer.get('decisions') or [] if isinstance(d, dict)]
         if sorted(str(d.get('id')) for d in given) == sorted(ids) \
-                and all(d.get('decision') in DECISIONS and d.get('reason') for d in given):
+                and all(d.get('decision') in DECISIONS and d.get('reason') and proper(d.get('proof')) for d in given):
             return None
-        return f'It must hold one decision (fix_now, later or wrong) with a reason for exactly these ids: {sorted(ids)}.'
+        return ('It must hold one decision (fix_now, later or wrong) with a reason, and a proof only as an object of texts, '
+                f'for exactly these ids: {sorted(ids)}.')
     return wrong
 
 
@@ -38,6 +39,8 @@ def deciding_or_same(ids, earlier):
         for name, d in given.items():
             if d.get('decision') not in (*DECISIONS, 'same') or not d.get('reason'):
                 return f'{name} needs one of the four decisions and a reason.'
+            if not proper(d.get('proof')):
+                return f'The proof of {name} must be an object whose values are texts.'
             if d['decision'] != 'same':
                 continue
             other = d.get('same_as')
@@ -66,8 +69,9 @@ class Checker:
     def ask(self, step, session, text, wrong):
         return self.agents.ask(step, 'checker', session, text, wrong)
 
-    def decided(self, step, kind, items, head):
-        """Decides about every finding of a round. Returns what has to be corrected now."""
+    def decided(self, step, kind, items, head, still=()):
+        """Decides about every finding of a round. still: ids that a program sees open already.
+        Returns what has to be corrected now."""
         if not items:
             return []
         ids = {f['id'] for f in items}
@@ -87,7 +91,7 @@ class Checker:
         self.prove_wanted(step, items, head)
         known = {**earlier, **{f['id']: f for f in items}}
         for f in items:  # The same as something that was corrected in an earlier round: then it is open again.
-            if f['decision'] == 'same' and f['same_as'] in earlier and final(f, known) == 'fix_now':
+            if f['decision'] == 'same' and f['same_as'] in set(earlier) - set(still) and final(f, known) == 'fix_now':
                 f['decision'] = 'fix_now' if f['holds'] else 'later'
         for f in items:
             self.record.finding({**{name: value for name, value in f.items() if name != 'output'}, 'head': head})

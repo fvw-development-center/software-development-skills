@@ -9,10 +9,11 @@ class Authors:
     def __init__(self, record, agents, prompts, checks, orchestrator, limits):
         self.record, self.agents, self.prompts, self.checks = record, agents, prompts, checks
         self.orchestrator, self.limits = orchestrator, limits
+        self.tasks = {}  # seat -> the whole of what it was asked for at first
 
     def write(self, step, seat, task):
         """Work for an author until it is ready. If it stops, somebody has to say how it goes on. Returns all it said."""
-        said, turn, text = [], 0, task
+        said, turn, text, whole = [], 0, task, self.tasks.setdefault(seat, task)
         while True:
             turn += 1
             key = f'{step}.{turn}'
@@ -26,11 +27,12 @@ class Authors:
                 f'{key}-stopped', f'The {seat} stopped before it was ready (exit {done["exit"]}). The end of what it said:\n\n'
                 f'{done["said"][-4000:]}\n\nHow should it go on?',
                 {'continue': 'it goes on and gets your text', 'restart': 'a new agent takes over and gets your text'},
-                owner_only=turn > self.limits['helps'])
+                owner_only=turn > self.limits['helps'], free='continue')
             if way == 'restart':
                 self.record.once(f'{key}-restart', lambda: self.replace(seat))
-                text = (f'{task}\n\nAn earlier agent started on this and stopped. Look at git status and git log for what it '
-                        f'left. {words}')
+                now = '' if whole == task else f'\n\nMost of that is done. What is left to do now:\n\n{task}'
+                text = (f'{whole}{now}\n\nAn earlier agent started on this and stopped. Look at git status and git log for '
+                        f'what it left. {words}')
             else:
                 text = f'You stopped before you were ready. {words}\nGo on, and end with READY, or STOPPED: and the reason.'
 
@@ -59,7 +61,7 @@ class Authors:
                     f'{step}-refused-{turn}', f'The program has refused the commit of the {seat} {turn} times. The last '
                     f'reason:\n\n{problem[:6000]}\n\nHow should it go on?',
                     {'continue': 'it corrects its commit and gets your text'},
-                    owner_only=turn > 2 + self.limits['helps'])[1]
+                    owner_only=turn > 2 + self.limits['helps'], free='continue')[1]
             self.write(f'{step}-repair-{turn}', seat, self.prompts.fill('repair.md', PROBLEM=problem))
 
     def correct(self, step, seat, items, checker, last=False, guidance=''):
@@ -69,7 +71,9 @@ class Authors:
                       for f in items])
         said = self.write(f'{step}-fix', seat, self.prompts.fill(
             'fix.md', FINDINGS=given + guidance, LAST=' This is the last round.' if last else ''))
-        objected = [{**f, 'objection': words} for f in items if (words := objection(said, f['id']))]
+        short = [f['id'].rsplit('-', 1)[-1] for f in items]
+        objected = [{**f, 'objection': words} for f, brief in zip(items, short)
+                    if (words := objection(said, f['id']) or short.count(brief) == 1 and objection(said, brief))]
         if not objected:
             return said, set()
         checker.disputed(step, seat, objected)

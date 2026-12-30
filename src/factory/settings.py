@@ -12,6 +12,8 @@ import subprocess
 from .record import Trouble
 
 FILE = 'factory.json'
+STARTS = ('Ready', 'In Progress')  # The status of a note in its frontmatter, if it has one.
+NO_HOOKS = ('-c', 'core.hooksPath=/dev/null')  # The project's hooks would run with the factory's logins.
 COMMANDS = {
     'setup': 'makes a fresh copy ready to run',
     'generate': 'writes the files that are not committed again',
@@ -52,6 +54,7 @@ class Settings:
     base: str = 'main'          # the branch that tickets start from and go back to
     protected: list = field(default_factory=lambda: ['guards/', '.githooks/', '.github/'])
     not_mutated: list = field(default_factory=list)
+    mutated: str = ''           # a pattern of the files that the tool for planted bugs can read; empty for all
     proof_table: str = ''
     index: str = ''
     overview: str = ''
@@ -92,6 +95,10 @@ class Settings:
         unknown = {seat for group in settings.readers.values() for seat in group.values()} - set(settings.seats)
         if unknown:
             raise Trouble(f'{FILE}: readers name seats that do not exist: {sorted(unknown)}')
+        for name in READERS:
+            models = {settings.seats[seat]['model'] for seat in settings.readers[name].values()}
+            if len(models) < (2 if name in ('design', 'code') else 1):
+                raise Trouble(f'{FILE}: readers.{name} needs {"two different models" if name in ("design", "code") else "a reader"}')
         return settings
 
 
@@ -139,27 +146,39 @@ class Home:
 
 
 def git(project, *command):
-    done = subprocess.run(['git', '-C', str(project), *command], text=True, capture_output=True)
+    done = subprocess.run(['git', *NO_HOOKS, '-C', str(project), *command], text=True, capture_output=True,
+                          env={**os.environ, 'GIT_TERMINAL_PROMPT': '0'})
     if done.returncode:
         raise Trouble(f'git {" ".join(command[:3])}: {done.stderr.strip()[-400:]}')
     return done.stdout
 
 
-def open_job(home, project, ticket):
+def open_job(home, project, ticket, start=True):
     """The job of a ticket: as its run keeps it, or a new one from the project's base branch."""
     if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9-]{0,60}', ticket):
         raise Trouble(f'{ticket!r} is not the id of a ticket')
     project, ticket = Path(git(project, 'rev-parse', '--show-toplevel').strip()), ticket.upper()
     kept = home.folder(project, ticket) / 'job.json'
-    return Job.load(kept) if kept.exists() else new_job(home, project, ticket)
+    if kept.exists():
+        job = Job.load(kept)
+        if job.project != str(project):
+            raise Trouble(f'{ticket} has a run already in another folder with the same name, {job.project}')
+        return job
+    if not start:
+        raise Trouble(f'{ticket} has no run in {project.name}; factory run {ticket} starts one')
+    return new_job(home, project, ticket)
 
 
 def new_job(home, project, ticket):
     # A project says in its own factory.json which branch its tickets start from; the checkout's copy only names it.
+    if not re.fullmatch(r'[\w./+@:-]+', str(project)):
+        raise Trouble(f'{str(project)!r} has a character that shell commands would take apart; move the project')
     here = project / FILE
     if not here.is_file():
         raise Trouble(f'{project} has no {FILE}')
     base = Settings.read(here.read_text()).base
+    if 'origin' in git(project, 'remote').split():
+        git(project, 'fetch', '-q', 'origin', f'+refs/heads/{base}:refs/remotes/origin/{base}')
     known = git(project, 'for-each-ref', '--format=%(refname)', f'refs/remotes/origin/{base}', f'refs/heads/{base}').split()
     if not known:
         raise Trouble(f'{project} has no branch {base}')
@@ -169,7 +188,12 @@ def new_job(home, project, ticket):
              if re.fullmatch(rf'{re.escape(ticket)}(-.*)?\.md', Path(path).name, re.I)]
     if len(notes) != 1:
         raise Trouble(f'{base} has {len(notes) or "no"} notes for {ticket} in {settings.tickets}')
-    heading = re.search(r'^#\s+(.+)$', git(project, 'show', f'{start}:{notes[0]}'), re.M)
+    note = git(project, 'show', f'{start}:{notes[0]}')
+    head = re.match(r'---\n(.*?)\n---\n', note, re.S)
+    status = head and re.search(r'^status:[ \t]*[\'"]?([A-Za-z ]+?)[\'"]?[ \t]*$', head[1], re.M)
+    if status and status[1] not in STARTS:
+        raise Trouble(f'{ticket} is {status[1]} on {base}; a ticket is built when it is {" or ".join(STARTS)}')
+    heading = re.search(r'^#\s+(.+)$', note, re.M)
     title = re.sub(rf'^{re.escape(ticket)}\W*', '', heading[1].strip(), flags=re.I) if heading else ''
     work = home.copies / project.name / ticket.lower()
     return Job(ticket, title or ticket, notes[0], start, f'factory/{ticket.lower()}', str(project), str(work), settings)

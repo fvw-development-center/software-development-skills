@@ -4,8 +4,6 @@ from pathlib import Path, PurePosixPath
 import re
 import shlex
 
-from .record import Trouble
-
 HEADINGS = ('Status', 'Context', 'Decision', 'Alternatives Considered', 'Consequences')
 
 
@@ -32,7 +30,7 @@ class Checks:
         done = self.place.run(f'git show {head}:{shlex.quote(path)}', self.job.repo)
         return done.out if done.code == 0 else None
 
-    def changed(self, head, since=None, kinds='ACMRD'):
+    def changed(self, head, since=None, kinds='ACMRTD'):
         return self.git(f'-c core.quotePath=false diff --name-only --no-renames --diff-filter={kinds} '
                         f'{since or self.job.start} {head}').splitlines()
 
@@ -61,18 +59,37 @@ class Checks:
         touched = [path for path in self.changed(head) if path.startswith(tuple(self.c.protected))]
         if touched:
             return f'Protected files changed: {touched}. Undo that.'
-        lines = self.git(f'diff -U0 {self.job.start} {head} -- {shlex.quote(self.job.file)}').splitlines()
-        bad = [line for line in lines if re.match(r'[-+](?![-+]{2} )', line)
-               and not re.fullmatch(r'\+(- \[\[.+\]\]\s*|\s*)', line)]
-        return f'In the ticket only added link lines are allowed, not this: {bad[:5]}' if bad else None
+        bad = self.rewritten(head)
+        return (f'In the ticket only added lines of the form "- [[page]]" are allowed. These were changed or added: {bad[:5]}'
+                if bad else None)
+
+    def rewritten(self, head):
+        """The lines of the ticket's note that are not as they were, apart from added links and empty lines."""
+        old = (self.show(self.job.start, self.job.file) or '').splitlines()
+        new = (self.show(head, self.job.file) or '').splitlines()
+        left, bad = list(old), []
+        for line in new:
+            if left and line == left[0]:
+                left.pop(0)
+            elif not re.fullmatch(r'\s*(- \[\[.+\]\]\s*)?', line):
+                bad.append(line)
+        if not bad and not left:
+            return []
+        return [line for line in new if line in bad and line not in old] + [line for line in old if line not in new] \
+            or ['the order of its lines']
 
     def rows(self, head):
         """The rows of this ticket in the proof table, by scenario."""
         text = self.show(head, self.c.proof_table) or ''
         part = re.search(rf'^##\s+{re.escape(self.job.ticket)}\b.*?$(.*?)(?=^##\s|\Z)', text, re.M | re.S)
-        lines = [squeezed(line) for line in (part[1] if part else '').splitlines() if line.strip().startswith('|')]
-        return {name: next((line for line in lines if squeezed(name).lower() in line.lower()), None)
-                for name in self.scenarios()}
+        names, found = self.scenarios(), {}
+        for line in (part[1] if part else '').splitlines():
+            line = squeezed(line)
+            # One title can be a part of another one; the row is that of the longest.
+            held = [name for name in names if squeezed(name).lower() in line.lower()]
+            if line.startswith('|') and held:
+                found.setdefault(max(held, key=len), line)
+        return {name: found.get(name) for name in names}
 
     def documents(self, head):
         """Faults in the documents that this ticket added."""
@@ -126,7 +143,7 @@ class Checks:
                    for path in self.changed(head, since=before))
 
     def one_test(self, path, place, name):
-        command = self.commands['one_test'].format(path=shlex.quote(path))
+        command = self.commands['one_test'].replace('{path}', shlex.quote(path))
         return self.place.run(command, place, minutes=15, name=name)
 
     def red(self, head, step):
@@ -135,11 +152,20 @@ class Checks:
         tests = [path for path in changed if re.search(self.c.test_file, path)]
         if not tests:
             return 'The change has no tests.'
-        support = ' '.join(shlex.quote(path) for path in changed if path.startswith(tuple(self.c.test_support)))
+        support = ' '.join(shlex.quote(path) for path in changed
+                           if path in tests or path.startswith(tuple(self.c.test_support)))
         place = self.copy('red', self.job.start)
         self.place.run(f'git checkout -q {head} -- {support}', place, check=True)
-        green = [path for path in tests if self.show(self.job.start, path) is None
-                 and self.one_test(path, place, f'{step}-red-{Path(path).stem}').code == 0]
+        green, failed, unloaded, extended = [], [], [], []
+        for path in tests:
+            if self.show(self.job.start, path) is not None:
+                extended.append(path)
+                continue
+            done = self.one_test(path, place, f'{step}-red-{Path(path).stem}')
+            ran = re.search(self.c.failed_tests, done.text)
+            (green if done.code == 0 else failed if ran else unloaded).append(path)
+        self.record.state['red'] = {'fail there': failed, 'cannot run there, for example because what they import is new': unloaded,
+                                    'were there before and got new cases, which nobody ran on the old code': extended}
         self.record.log(f'{step}: new tests on the old code', tests=len(tests), pass_there=green)
         if not green:
             return None
@@ -156,27 +182,61 @@ class Checks:
 
     def planted(self, head, step):
         """Small planted bugs in the product files this ticket changed; the fast tests must notice enough of them."""
-        files = [path for path in self.changed(head, kinds='AM') if path.startswith(tuple(self.c.product))
-                 and not path.startswith(tuple(self.c.not_mutated))]
+        files = [path for path in self.changed(head, kinds='AM') if self.plantable(path)]
         if not files:
             return None
-        place = self.copy('planted', head)
-        run = self.place.run(self.commands['mutation'].format(files=','.join(files)), place, minutes=60,
-                             name=f'{step}-planted')
-        report = read_report(self.place.run(f'cat {self.commands["mutation_report"]}', place).out)
+        report, output = self.plant(files, self.copy('planted', head), f'{step}-planted')
         if report is None:
-            raise Trouble('the run with planted bugs left no report: ' + run.text[-900:])
-        caught, missed = report
+            return ('The run with planted bugs did not work with your change, although it did before. That can be a test that '
+                    f'fails when this tool runs it, or a file that it cannot read. Its files: {files}. Its output:\n{output}')
+        caught, missed, ignored = report
         planted = caught + len(missed)
-        score = round(100 * caught / planted, 2) if planted else 100
-        self.record.log(f'{step}: planted bugs', score=score, caught=caught, missed=len(missed))
+        score = round(100 * caught / planted, 2) if planted else None
+        self.record.log(f'{step}: planted bugs', score=score, caught=caught, missed=len(missed), ignored=ignored)
         with self.record.lock:
-            self.record.state['score'] = score
-        if score >= self.c.min_score:
+            self.record.state.update(score=score, ignored=ignored)
+        if score is None or score >= self.c.min_score:
             return None
         return (f'The fast tests notice {score}% of {planted} planted bugs; {self.c.min_score}% are needed. Add or sharpen '
                 'tests where a missed change would be wrong behaviour, and leave the ones that make no real difference. '
                 'Missed, as "file:line, kind of change, replacement":\n' + '\n'.join(missed[:80]))
+
+    def plantable(self, path):
+        return (path.startswith(tuple(self.c.product)) and not path.startswith(tuple(self.c.not_mutated))
+                and bool(re.search(self.c.mutated, path)))
+
+    def plant(self, files, place, name):
+        """The report of a run with planted bugs, or None if it did not work, and the end of its output. Such a tool may
+        also end with an error because too few bugs were noticed, so that alone says nothing."""
+        run = self.place.run(self.commands['mutation'].replace('{files}', ','.join(files)), place, minutes=60, name=name)
+        report = read_report(self.place.run(f'cat {self.commands["mutation_report"]}', place).out)
+        if report and run.code and not report[0] + len(report[1]):
+            report = None
+        return report, run.text[-3000:]
+
+    def tools(self):
+        """Tries the project's commands on the starting commit, so that a wrong one shows now and not after the build.
+        Returns what is wrong, or None."""
+        place = self.copy('tools', self.job.start)
+        for name in ('generate', 'types', 'fast_tests', 'tests'):
+            done = self.place.run(self.commands[name], place, minutes=30, name=f'ready-{name}')
+            if done.code:
+                return f'commands.{name} fails before any change: {done.text[-900:]}'
+        listed = [line.split(None, 4) for line in self.git(f'ls-tree -r -l {self.job.start}').splitlines()]
+        sizes = {path: int(size) for _, kind, _, size, path in listed if kind == 'blob'}
+        tests = sorted((path for path in sizes if re.search(self.c.test_file, path)),
+                       key=lambda path: (not re.fullmatch(self.c.new_test, path), sizes[path]))
+        if tests:
+            done = self.one_test(tests[0], place, 'ready-one_test')
+            if done.code:
+                return f'commands.one_test fails with {tests[0]} before any change: {done.text[-900:]}'
+        # One file is enough to see that the tool works. A very small one may have nothing to change.
+        product = sorted((path for path in sizes if self.plantable(path)), key=lambda path: (sizes[path] < 300, sizes[path]))
+        if product:
+            report, output = self.plant(product[:1], place, 'ready-mutation')
+            if report is None:
+                return f'commands.mutation leaves no usable commands.mutation_report for {product[0]}: {output[-900:]}'
+        return None
 
     # Facts for the reviewers.
 
@@ -186,36 +246,42 @@ class Checks:
         lost = self.git(f'diff -U0 {self.job.start} {head} -- {" ".join(changed)}').splitlines() if changed else []
         removed = '\n'.join(line for line in lost if re.match(r'-|\+\+\+', line))
         done = self.old_tests(head, step)
-        failed = sorted(set(re.findall(r'^\s*FAIL\s+(.+)$', done.text, re.M)))
         moved = [path for path in self.changed(head, since=design_head) if path.startswith(self.c.docs)]
-        self.record.log(f'{step}: old tests on the new code', all_pass=done.code == 0, fail=failed[:10])
-        result = 'all pass' if done.code == 0 else f'these fail: {json.dumps(failed)}'
+        self.record.log(f'{step}: old tests on the new code', all_pass=done.code == 0)
+        result = 'all pass' if done.code == 0 else f'some fail. The end of the output:\n{done.text[-3000:]}'
+        red = ''.join(f'\n- {what}: {paths}' for what, paths in self.record.state.get('red', {}).items() if paths)
         return ('Facts from the program. Judge whether a case was lost without a reason in the ticket.\n'
                 f'The tests that existed before, on the new product: {result}\n'
+                f'The test files of this ticket, on the old product:{red or " none"}\n'
+                f'Planted bugs that comments in the code or settings of the tool left out: {self.record.state.get("ignored") or 0}\n'
                 f'Documents changed since the design was reviewed: {moved or "none"}\n'
                 f'Lines removed from existing tests:\n{removed[:12000] or "none"}')
 
     def old_tests(self, head, step):
-        place = self.copy('old-tests', head)
-        roots = ' '.join(sorted({path.split('/')[0] for path in self.c.test_support if '/' in path}))
-        self.place.run(f'git rm -rq --cached {roots}; rm -rf {roots}; git checkout -q {self.job.start} -- {roots}', place,
-                       check=True)
+        place, folders = self.copy('old-tests', head), tuple(path for path in self.c.test_support if '/' in path)
+        for commit, command in ((head, 'rm -f --'), (self.job.start, f'git checkout -q {self.job.start} --')):
+            paths = [path for path in self.git(f'-c core.quotePath=false ls-tree -r --name-only {commit}').splitlines()
+                     if path.startswith(folders)]
+            if paths:
+                self.place.run(f'xargs -d "\\n" {command}', place, given='\n'.join(paths), check=True)
         return self.place.run(self.commands['tests'], place, minutes=30, name=f'{step}-old-tests')
 
 
 def read_report(text):
-    """Caught and missed changes from a mutation report in the common JSON format."""
+    """Caught, missed and ignored changes from a mutation report in the common JSON format."""
     try:
         files = json.loads(text)['files']
     except (ValueError, KeyError, TypeError):
         return None
-    caught, missed = 0, []
+    caught, missed, ignored = 0, [], 0
     for path, found in files.items():
         for bug in found['mutants']:
             if bug['status'] in ('Killed', 'Timeout'):
                 caught += 1
+            elif bug['status'] == 'Ignored':
+                ignored += 1
             elif bug['status'] in ('Survived', 'NoCoverage'):
                 unreached = ' (no test reaches it)' if bug['status'] == 'NoCoverage' else ''
                 missed.append(f'{path}:{bug["location"]["start"]["line"]}, {bug.get("mutatorName")}, '
                               f'{squeezed(bug.get("replacement") or "")[:90]}{unreached}')
-    return caught, missed
+    return caught, missed, ignored

@@ -8,7 +8,7 @@ Write, in {{DOCS}}:
 1. Decision records in adr/, one for each choice that someone could reasonably have made differently. Each has the headings Status, Context, Decision, Alternatives Considered and Consequences, and says what the choice costs. Write only what you decided; never claim that somebody else approved it.
 2. Interfaces and flows, only where an agent or a person needs them to build or use this correctly: exact names, inputs, outputs, limits, order of events, and what happens on each failure, on shutdown and when two things happen at once.
 3. {{PROOF_TABLE}}: a section "## {{TICKET}}" with a table that has one row for each acceptance scenario, with the scenario's exact title, how it will be proven, at which level (unit, container or whole service), and the wrong product that the test must refuse. Leave a last column "Test" empty; the builder fills it in.
-4. Links: every new page from {{INDEX}}, and every new decision record from the ticket's "Architecture References". In the ticket add only those link lines; change nothing else there.
+4. Links: every new page from {{INDEX}}, and every new decision record from the ticket's "Architecture References". In the ticket add only those links, each on a line of its own of the form "- [[page]]"; change nothing else there.
 
 Choose the simplest design that meets the ticket. Do not design for needs that no ticket states, and do not add limits, queues or special cases for situations that will hardly ever happen; name such a situation in one line as not covered. Keep every page short, and change a page that is already there rather than adding a second one on the same subject.
 

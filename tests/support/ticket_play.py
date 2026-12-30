@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tempfile
@@ -42,7 +43,7 @@ TABLE = ('# Proof\n\n## TOY-T-001\n\n| Scenario | How | Level | Refuses | Test |
 NOTE = '# TOY-T-001: Halve numbers\n\nScenario: Halve a number\nGiven 9 Then 4\n\n## Architecture References\n'
 SETTINGS = {
     'docs': 'docs/', 'tickets': 'tickets/', 'product': ['src/'], 'test_support': ['test/'], 'test_file': r'test_\w+\.py$',
-    'new_test': r'test/(unit/)?test_\w+\.py', 'failed_tests': 'FAILED', 'proof_example': 'test/unit/test_x.py',
+    'new_test': r'test/(unit/)?test_\w+\.py', 'failed_tests': r'FAILED \(failures', 'proof_example': 'test/unit/test_x.py',
     'protected': ['guards/'],
     'commands': {
         'setup': 'true', 'generate': 'true', 'types': 'python3 -m compileall -q src',
@@ -108,9 +109,9 @@ class Play(unittest.TestCase):
         if said is None:
             said = {'architect': 'READY', 'builder': 'READY', 'orchestrator': {'report': 'All is well.', 'look_at': []}
                     }.get(message.seat, NONE)
-            if step.startswith('last-reader-1-c'):
+            if re.fullmatch(r'(last-reader|final-recheck-\d+)-\d+-c', step):
                 said = {'scenarios': [{'scenario': 'Halve a number', 'met': True}], 'findings': []}
-            elif step.startswith('code-review-1-o'):
+            elif re.fullmatch(r'code-review-\d+-o(-again)?', step):
                 said = {'compared': [], 'changed': [], 'findings': []}
             elif step == 'second-look':
                 said = {'correct': []}

@@ -5,7 +5,7 @@
   factory status TICKET            where it is and what it used
   factory talk TICKET TEXT         ask its orchestrator something, or tell it something; also while the run goes on
   factory answer TICKET TEXT       the owner's answer to a question that waits; then run again
-  factory allow TICKET WHAT...     what may be published: pull_request, issues
+  factory allow TICKET WHAT...     what may be published: pull_request, issues; also while the run goes on
 
 Run it in the project's checkout. It ends with 0 when the ticket is ready, 1 when something outside the ticket broke (run
 it again), 2 when it was called wrongly, 3 when it waits for the owner and 4 when the owner stopped it."""
@@ -21,6 +21,7 @@ from factory.settings import Home, open_job  # noqa: E402
 from factory.ticket import Ticket  # noqa: E402
 
 COMMANDS = {'ready': False, 'run': False, 'status': False, 'talk': True, 'answer': True, 'allow': True}
+STARTS = ('ready', 'run', 'allow')  # The others are about a run that is there.
 PUBLISHED = {'pull_request', 'issues'}
 
 
@@ -33,24 +34,25 @@ def main(argv, project='.'):
     ticket = None
     try:
         home = Home.here()
-        job = open_job(home, project, name)
+        job = open_job(home, project, name, start=command in STARTS)
         ticket = Ticket(job, home.folder(job.project, job.ticket), home.writer)
         if command == 'status':
             print(json.dumps(ticket.status(), indent=1, ensure_ascii=False))
         elif command == 'talk':
             print(ticket.orchestrator.talk(text))
+        elif command == 'allow':
+            ticket.record.allow(argv[2:])
         else:
             ticket.record.begin()
-            if command == 'allow':
-                ticket.record.allow(argv[2:])
-            elif command == 'answer':
+            if command == 'answer':
                 ticket.record.answer(text)
             elif command == 'ready':
                 ticket.record.once('ready', ticket.ready)
             else:
                 ticket.run()
     except Waiting as question:
-        print(f'\nThe owner has to answer:\n{question}\nThen: factory answer {name} "..." and factory run {name}.')
+        print(f'\nThe owner has to answer:\n{question}\n\n{ticket.record.ways()}\n'
+              f'Then: factory answer {name} "..." and factory run {name}.')
         return 3
     except Stopped as why:
         ticket.record.log('STOPPED', why=str(why))

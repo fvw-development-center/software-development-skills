@@ -1,9 +1,10 @@
 """A ticket from start to end, with stand-ins for the agents."""
+from contextlib import nullcontext
 import unittest
 
 from factory.__main__ import main
 from factory.record import Stopped, Trouble, Waiting
-from support.ticket_play import GOOD, MINUS, NEW, Play, sh
+from support.ticket_play import GOOD, MINUS, NOTE, Play, sh
 
 
 class WholeTicketTest(Play):
@@ -29,7 +30,7 @@ class WholeTicketTest(Play):
         self.assertEqual(self.calls, before)
 
     def test_a_run_keeps_the_start_and_the_settings_it_began_with(self):
-        first = self.ticket().job
+        first = self.play().job
         self.settings['min_score'] = 5
         self.assertEqual(self.ticket().job, first)
 
@@ -73,20 +74,48 @@ class StartTest(Play):
         self.assertEqual(sh('git branch --show-current; git status --porcelain', self.project), 'main')
 
     def test_a_copy_that_broke_off_halfway_is_made_again(self):
-        self.settings['commands']['setup'] = 'test -e ../../../../go'
+        self.settings['commands']['setup'] = 'test -e ../../../../go || { touch half-made; false; }'
         with self.assertRaises(Trouble):
             self.copied()
-        ticket = self.ticket()
-        (self.root / 'copies/toy/toy-t-001/toy/half-made').write_text('x')
         (self.root / 'go').touch()
-        ticket.copy()
-        self.assertFalse((self.root / 'copies/toy/toy-t-001/toy/half-made').exists())
+        ticket = self.copied()
+        self.assertEqual(ticket.checks.git('status --porcelain'), '')
 
-    def test_a_project_whose_own_check_fails_is_not_started(self):
-        self.settings['commands']['full'] = 'false'
-        with self.assertRaisesRegex(Trouble, 'fails before any change'):
-            self.play()
+    def test_a_command_that_does_not_work_shows_before_any_agent_starts_and_can_be_corrected(self):
+        good = dict(self.settings['commands'])
+        for name, wrong, said in (('full', 'false', 'fails before any change'), ('types', 'nope', 'commands.types fails'),
+                                  ('one_test', 'nope {path}', 'commands.one_test fails'),
+                                  ('mutation', 'false', 'commands.mutation leaves no usable'),
+                                  ('mutation_report', 'other.json', 'commands.mutation leaves no usable')):
+            self.settings['commands'] = {**good, name: wrong}
+            with self.subTest(name), self.assertRaisesRegex(Trouble, said):
+                self.play()
         self.assertEqual(self.calls, [])
+        self.settings['commands'] = good
+        self.play()
+        self.assertIn('report', self.calls)
+
+    def test_it_starts_at_the_newest_commit_of_the_remote(self):
+        self.commit()
+        sh('git init -q --bare -b main ../remote.git && git remote add origin ../remote.git && git push -q origin main && '
+           'git clone -q ../remote.git ../other && cd ../other && git config user.name o && git config user.email o@localhost && '
+           'echo new > new && git add new && git commit -qm new && git push -q', self.project)
+        self.assertEqual(self.ticket().job.start, sh('git rev-parse main', self.root / 'remote.git'))
+
+    def test_two_folders_of_one_name_do_not_share_a_run(self):
+        self.play()
+        self.project = self.project.rename(self.root / 'elsewhere')
+        (self.root / 'second').mkdir()
+        self.project = self.project.rename(self.root / 'second/toy')
+        with self.assertRaisesRegex(Trouble, 'another folder with the same name'):
+            self.ticket()
+
+    def test_only_a_ticket_that_is_ready_is_built(self):
+        note = self.project / 'tickets/TOY-T-001-halve.md'
+        for status, starts in (('Draft', False), ('"Ready"', True)):
+            note.write_text(f'---\nid: TOY-T-001\nstatus: {status}\n---\n{NOTE}')
+            with self.subTest(status), nullcontext() if starts else self.assertRaisesRegex(Trouble, 'is Draft on main'):
+                self.assertEqual(self.ticket().job.title, 'Halve numbers')
 
 
 class HelpTest(Play):
@@ -97,7 +126,7 @@ class HelpTest(Play):
         self.way('design.1-stopped', 'ask_owner', 'Up or down?')
         with self.assertRaisesRegex(Waiting, r'Up or down\?'):
             self.play()
-        self.answer('Stop, please')
+        self.answer('Stop.')
         with self.assertRaises(Stopped):
             self.play()
         self.assertEqual(self.calls, ['design.1', 'design.1-stopped-orchestrator'])
@@ -150,6 +179,13 @@ class HelpTest(Play):
         ticket.record.state['minutes'] = 2.2
         with self.assertRaisesRegex(Waiting, 'its limit'):
             ticket.orchestrator.in_time()
+        for unclear in ('No', 'No, end it here', 'stop at the first error'):
+            with self.subTest(unclear), self.assertRaisesRegex(Trouble, 'yes: it goes on\n  stop: the ticket ends here'):
+                ticket.record.answer(unclear)
+        ticket.record.answer('yes')
+        ticket.orchestrator.in_time()
+        ticket.record.state.update(minutes=9.2, done={**ticket.record.state['done'], 'finished': 'x'})
+        ticket.orchestrator.in_time()  # What is finished uses no more time.
 
     def test_the_owner_talks_to_it_while_the_run_goes_on(self):
         self.says['design.1'] = 'STOPPED: which way?'
@@ -178,6 +214,17 @@ class HelpTest(Play):
         self.assertEqual(main(['run', 'toy-t-001'], self.project), 4)
         self.assertEqual(main(['run', 'toy-t-009'], self.project), 1)
         self.assertEqual(main(['allow', 'toy-t-001', 'merge'], self.project), 2)
+
+    def test_a_ticket_without_a_run_has_no_status_and_gets_none(self):
+        self.commit()
+        self.assertEqual(main(['status', 'toy-t-001'], self.project), 1)
+        self.assertFalse((self.root / 'runs/toy').exists())
+
+    def test_the_owner_allows_something_while_the_run_goes_on(self):
+        ticket = self.play()
+        ticket.record.begin()
+        self.assertEqual(main(['allow', 'toy-t-001', 'issues'], self.project), 0)
+        self.assertEqual(ticket.record.allowed(), ['issues'])
 
     def test_everybody_who_judges_reads_the_same_words_on_likelihood(self):
         prompts = self.ticket().prompts

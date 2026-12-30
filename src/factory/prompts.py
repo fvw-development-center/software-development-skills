@@ -11,7 +11,7 @@ class Prompts:
     def __init__(self, job, run_folder):
         c = job.settings
         workspace = (f'It is a copy of the repository made for this ticket, on its own branch {job.branch}, with no remote. '
-                     f'It starts at the newest commit of {c.base}, so where the project says which branch to start from, '
+                     f'It starts at the newest commit that {c.base} had when the ticket was started, so where the project says which branch to start from, '
                      f'that is done. Commit on this branch. {c.workspace}')
         self.values = {
             'TICKET': job.ticket, 'TICKET_FILE': job.file, 'DOCS': c.docs, 'PROOF_TABLE': c.proof_table, 'INDEX': c.index,

@@ -5,6 +5,11 @@ import re
 from .checks import squeezed
 
 
+def proper(proof):
+    """Whether what an agent gave as a proof can be run at all: an object, or nothing."""
+    return not proof or isinstance(proof, dict) and all(isinstance(value, str) for value in proof.values())
+
+
 def kind_of(finding):
     return (finding.get('proof') or {}).get('kind')
 
@@ -44,8 +49,8 @@ class Proofs:
         place = self.checks.copy('proof-before', self.job.start)
         for f in lost:
             fails, output = self.one(f['proof'], place, self.job.start, f'{step}-{f["id"]}-before')
-            result[f['id']] = True, (f'{result[f["id"]][1]}\n\nThe same test on the code before this ticket: '
-                                     + ('it fails there too.' if fails else output[-900:]))
+            result[f['id']] = not fails, (f'{result[f["id"]][1]}\n\nThe same test on the code before this ticket: '
+                                          + ('it fails there too, so the ticket did not cause it.' if fails else output[-900:]))
 
     def quoted(self, proof, head):
         path, content = str(proof.get('path') or ''), squeezed(str(proof.get('content') or ''))

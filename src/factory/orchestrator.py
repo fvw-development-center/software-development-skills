@@ -6,7 +6,7 @@ is kept."""
 import json
 
 from .agents import ORCHESTRATOR
-from .record import first_word, now
+from .record import now
 
 
 def dump(value):
@@ -20,9 +20,9 @@ class Orchestrator:
 
     # Decisions the program may not take.
 
-    def ask(self, key, question, choices, owner_only=False, only_owner=()):
-        """choices: word -> what it means; only_owner: words the orchestrator may not use.
-        Returns the word and the text for the agent."""
+    def ask(self, key, question, choices, owner_only=False, only_owner=(), free=None):
+        """choices: word -> what it means; only_owner: words the orchestrator may not use; free: the word that any other
+        answer of the owner stands for. Returns the word and the text for the agent."""
         def may():
             return not owner_only and len(self.record.state.get('decided', [])) < self.limits['decisions']
         if key not in self.record.owner['answers'] and self.record.once(f'{key}-may-decide', may):
@@ -31,10 +31,8 @@ class Orchestrator:
                 self.record.once(f'{key}-decided', lambda: self.keep(key, question, told))
                 return told['decision'], f'The orchestrator decided this for the owner of the project: {told["text"]}'
             question = f'{told["text"]}\nThe orchestrator recommends: {told["recommendation"]}'
-        ways = [*(f'{word}: {means}' for word, means in choices.items()), 'stop']
-        said = self.record.ask_owner(key, question, ways)
-        first = first_word(said)
-        return first if first in choices else next(iter(choices)), f'The owner of the project says: {said}'
+        word, said = self.record.ask_owner(key, question, choices, free)
+        return word, f'The owner of the project says: {said}'
 
     def _decide(self, key, question, ways):
         form = {'decision': ' | '.join((*ways, 'ask_owner')), 'text': 'what the agent is told, or the question for the owner',
@@ -60,6 +58,8 @@ class Orchestrator:
         return True
 
     def in_time(self):
+        if 'finished' in self.record.state['done']:
+            return
         used, limit = self.record.minutes(), self.limits['ticket_minutes']
         rounds = int(used // limit)
         if rounds:
@@ -70,14 +70,15 @@ class Orchestrator:
 
     def second_look(self):
         """The findings and changed behaviour that it wants corrected after all, each with its reason."""
-        put_off = {f['id']: f for f in self.record.put_off()}
+        # What the owner themselves decided stays decided.
+        put_off = {f['id']: f for f in self.record.put_off() if f.get('settled_by') != 'owner'}
         changes = {c['id']: c for c in self.record.changes()}
         if not put_off and not changes:
             return []
 
         def wrong(answer):
             given = answer.get('correct')
-            if not isinstance(given, list) or not all(isinstance(g, dict) and g.get('reason') for g in given):
+            if not isinstance(given, list) or not all(isinstance(g, dict) and isinstance(g.get('reason'), str) for g in given):
                 return 'It must hold a list "correct"; each entry has an "id" and a "reason". The list may be empty.'
             unknown = [g.get('id') for g in given if g.get('id') not in {**put_off, **changes}]
             return f'"correct" may only hold ids from the two lists, not {unknown}.' if unknown else None
@@ -124,12 +125,13 @@ class Orchestrator:
         ids = {f['id'] for f in later}
 
         def wrong(answer):
-            if not str(answer.get('report') or '').strip():
-                return '"report" must not be empty.'
+            if not isinstance(answer.get('report'), str) or not answer['report'].strip():
+                return '"report" must be a text.'
             unknown = [i for i in answer.get('look_at') or [] if i not in ids]
             return f'"look_at" may only hold ids from the list, not {unknown}.' if unknown else None
         told = self.consult('report', f'{self.prompts.fill("report.md")}\n\nPut off:\n{dump(later)}\n\nWorks differently '
-                            f'than before:\n{dump(self.record.changes())}\n\nWhat you decided for the owner:\n'
+                            f'than before:\n{dump(self.record.changes())}\n\nScenarios that the last reader does not see '
+                            f'met:\n{dump(self.record.unmet())}\n\nWhat you decided for the owner:\n'
                             f'{dump(self.record.state.get("decided", []))}', {'report': '...', 'look_at': ['ids']}, wrong)
         titles = ''.join(f'\n- {f["title"]} ({f["where"]})' for f in later if f['id'] in (told.get('look_at') or []))
         (self.record.folder / 'report.md').write_text(
@@ -144,7 +146,7 @@ class Orchestrator:
         event = self.prompts.fill('talk.md', SAID=text)
         if waiting:
             event += (f'\n\nThe ticket waits for their answer to this: {waiting["question"]}\nThey answer it with: '
-                      f'factory answer {self.job.ticket} "..."')
+                      f'factory answer {self.job.ticket} "..."\n{self.record.ways()}')
         return self.agents.aside(ORCHESTRATOR, ORCHESTRATOR, self.message(
             not state.get('met'), self.record.lines()[state.get('seen', 0):], said[state.get('heard', 0):], event))
 

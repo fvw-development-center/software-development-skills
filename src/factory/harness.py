@@ -108,8 +108,11 @@ def omp(message, place):
         raise Trouble(f'{message.model} still works from an earlier start; let it end first')
     before = session_now()
     session = f'--resume={message.session}' if before['known'] else f'--session-id={message.session}'
-    done = place.run(f'omp -p {session} --model {shlex.quote(message.model)} --thinking {shlex.quote(message.effort)} '
-                     f'--max-time {message.minutes * 60}s {OMP_WRITES if message.write else OMP_READS} "$(cat)"',
+    # Linux takes no single argument above 128 KiB, so a longer text goes as a file.
+    done = place.run('file=$(mktemp --suffix=.md) && trap \'rm -f "$file"\' EXIT && cat > "$file" && '
+                     'if [ "$(stat -c %s "$file")" -lt 120000 ]; then task=$(cat "$file"); else task="@$file"; fi && '
+                     f'omp -p {session} --model {shlex.quote(message.model)} --thinking {shlex.quote(message.effort)} '
+                     f'--max-time {message.minutes * 60}s {OMP_WRITES if message.write else OMP_READS} "$task"',
                      message.cwd, given=message.text, minutes=message.minutes + 3)
     after = session_now()['used']
     return Said(done.code, done.out, done.err, {key: after[key] - before['used'][key] for key in after})

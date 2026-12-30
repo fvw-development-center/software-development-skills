@@ -51,13 +51,13 @@ The second ticket was never built with the first factory. New readers then looke
 **B, F and I.** `src/factory/` takes one ticket through these steps, and `prompts/` says what each agent is told:
 
 1. **Design.** An architect writes documents only: decision records, interfaces, and a table with a proof for each acceptance scenario. Two reviewers from different model families read them.
-2. **Build.** One builder writes tests, code and documentation. The program runs the project's full check on a clean copy, sees that the new tests fail on the old code, and plants small bugs in the changed files. The fast tests must notice at least 80% of them, on every ticket.
+2. **Build.** One builder writes tests, code and documentation. The program runs the project's full check on a clean copy, sees that no new test file passes on the old code, and plants small bugs in the changed files. The fast tests must notice at least 80% of them, on every ticket.
 3. **Code review** by the same two families, and by a reader who only compares with what worked before.
 4. **Second look.** The orchestrator sees what the checker put off, and everything that works differently than before, also where the design asks for it. It may have some of it corrected after all, once. In a trial a fault that somebody would meet had been put off, and a loss that the design asked for reached nobody.
 5. **Last reader,** who has seen nothing yet, answers for every scenario.
-6. **End.** The checks run once more, the orchestrator writes a report, and the program opens the pull request if the owner allowed it.
+6. **End.** The checks run again if the ticket changed since, the orchestrator writes a report, and the program opens the pull request if the owner allowed it.
 
-A finding needs a proof that a program can run or check. The checker decides: correct now, later, wrong, or the same as another one. **How likely a problem is counts as much as how wrong it is.** What will hardly ever happen is written down, listed in the pull request, and the work goes on.
+A finding needs a proof that a program can run or check. The checker decides: correct now, later, wrong, or the same as another one. After a correction the program runs the proof again, and what it still sees stays open, whatever anybody says. **How likely a problem is counts as much as how wrong it is.** What will hardly ever happen is written down, listed in the pull request, and the work goes on.
 
 **What holds the agents** is not a record they fill in:
 

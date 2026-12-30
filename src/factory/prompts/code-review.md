@@ -4,7 +4,7 @@ Review the implementation of ticket {{TICKET}} in this directory. You see it for
 - The design: {{DOCS}}. The project's conventions: AGENTS.md.
 - The change: CHANGE.patch. The directory holds the result. BEFORE/ holds the product as it was. These two are not part of the project.
 
-The project's full check passes, the new tests fail on the old code, and the fast tests notice at least {{MIN_SCORE}}% of small planted changes. Do not repeat those checks. Look for what they cannot see: behaviour that breaks the ticket, its design or AGENTS.md; what happens on failure, on shutdown, with slow answers and when several things happen at once; secrets or private text that can leak; failures reported as success; tests that would accept a wrong product; existing tests that lost a case; documents that say something untrue.
+The project's full check passes, no new test file passes on the old code, and the fast tests notice at least {{MIN_SCORE}}% of small planted changes. The facts at the end say what exactly was run. Do not repeat those checks. Look for what they cannot see: behaviour that breaks the ticket, its design or AGENTS.md; what happens on failure, on shutdown, with slow answers and when several things happen at once; secrets or private text that can leak; failures reported as success; tests that would accept a wrong product; existing tests that lost a case; documents that say something untrue.
 
 {{WEIGHT}}
 

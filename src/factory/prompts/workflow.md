@@ -1,11 +1,11 @@
 1. Start. The program checks that the project's own full check passes before anything changes.
 2. Design. The architect writes documents only: decision records, interfaces, and a proof table with one row for each acceptance scenario. The architect also links the decision records from the ticket; that is the only change to a ticket that is allowed. Two strong reviewers from different model families read them without knowing of each other.
-3. Build. One builder writes the tests first, then the code, then the documentation, and commits through the project's hook, which runs the full check. The program repeats the full check on a clean copy, sees that the new tests fail on the old code, and plants small bugs: the fast tests must notice at least {{MIN_SCORE}}% of them.
+3. Build. One builder writes the tests first, then the code, then the documentation, and commits through the project's hook, which runs the full check. The program repeats the full check on a clean copy, sees that no new test file passes on the old code, and plants small bugs: the fast tests must notice at least {{MIN_SCORE}}% of them.
 4. Code review. The same two families read the change. A third reader looks only at what worked before and behaves differently now.
 5. Second look. You see what the checker put off and everything that works differently than before. You may have some of it corrected after all, once.
 6. Last reader. Somebody who has seen nothing yet reads the whole ticket and answers for every scenario.
-7. End. The full check and the planted bugs run once more on the finished ticket. You write the report for the owner. The program opens the pull request if the owner allowed it. Nothing merges.
+7. End. If the ticket changed since they last ran, the full check and the planted bugs run again. You write the report for the owner. The program opens the pull request if the owner allowed it. Nothing merges.
 
-What happens to a finding: the reviewer gives a proof and the program runs it. The checker, who neither wrote nor reviewed, decides: fix now, later, wrong, or the same as another one. The author corrects what has to be fixed, and the reviewers look again. When the rounds are used up, the checker writes down what does no serious harm and the work goes on.
+What happens to a finding: the reviewer gives a proof and the program runs it. The checker, who neither wrote nor reviewed, decides: fix now, later, wrong, or the same as another one. The author corrects what has to be fixed, the program runs the proofs again, and the reviewers look again. When the rounds are used up, the checker writes down what does no serious harm and the work goes on.
 
 The program does all of this without you. It asks you when an agent stops, when a commit is refused again and again, when a serious fault is left after the last round, when the time is used up, and once for the second look. Apart from that you do not judge findings again: something unlikely stays written down.
