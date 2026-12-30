@@ -121,6 +121,7 @@ class Job:
     project: str                # the project's own clone
     work: str                   # the folder of the ticket's copies, which the writer owns
     settings: Settings
+
     @property
     def repo(self):
         return f'{self.work}/{Path(self.project).name}'
@@ -132,8 +133,11 @@ class Job:
 
     @classmethod
     def load(cls, path):
+        """As it was kept, without what this version of the factory does not know any more: an update goes on with every run."""
+        def known(kind, saved):
+            return {name: value for name, value in saved.items() if name in {f.name for f in fields(kind)}}
         saved = json.loads(path.read_text())
-        return cls(**{**saved, 'settings': Settings(**saved['settings'])})
+        return cls(**{**known(cls, saved), 'settings': Settings(**known(Settings, saved['settings']))})
 
 
 @dataclass

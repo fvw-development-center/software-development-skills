@@ -130,6 +130,15 @@ class StartTest(Play):
                 self.assertEqual(self.ticket().job.title, 'Halve numbers')
 
 
+class UpdateTest(Play):
+    def test_a_run_goes_on_with_a_version_that_does_not_know_all_of_its_settings_any_more(self):
+        self.play()
+        kept = self.root / 'runs/toy/toy-t-001/job.json'
+        saved = json.loads(kept.read_text())
+        kept.write_text(json.dumps({**saved, 'gone': 1, 'settings': {**saved['settings'], 'gone_too': 2}}))
+        self.assertEqual(self.play().record.stands()[0], 'finished')
+
+
 class HelpTest(Play):
     """What reaches the orchestrator, and what only the owner may answer."""
 
