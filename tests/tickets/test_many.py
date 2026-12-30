@@ -74,13 +74,15 @@ class ManyTest(Play):
     def test_a_ticket_waits_for_the_one_that_changes_the_same_file_and_checks_its_design_again(self):
         self.other(link='two')
         self.github['two'] = 'OPEN'
-        self.do('build-repair-1.1', {'docs/architecture/proof.md': PROVEN + SECTION})  # The builder wrote only its own part.
+        self.build(**{'docs/architecture/proof.md': PROVEN + '\n## TOY-T-002\n\n| Scenario | Test |\n'})
+        self.do('build-repair-1.1', {'docs/architecture/proof.md': PROVEN + SECTION})  # The builder had kept only the heading.
         with self.when_it_waits(lambda: None, lambda: self.merged({**THIRD, 'docs/architecture/proof.md': OTHER})):
             ticket = self.play()
-        self.assertIn("proof.md has lost what others wrote there: ['TOY-T-002']", self.told['build-repair-1.1'])
+        self.assertIn("proof.md has lost what others wrote there: ['TOY-T-002: Third']", self.told['build-repair-1.1'])
         self.assertEqual(self.stood, ['waits for TOY-T-002'] * 2)
         after = self.calls[self.calls.index('design-review-1-a'):]
-        self.assertEqual([step for step in after if not step.startswith('design-review')][:4],
+        after = [step for step in after if not step.startswith('design-review')]
+        self.assertEqual([after[0], *sorted(after[1:3]), after[3]],
                          ['clear-1.1', 'clear-1-review-1-a', 'clear-1-review-1-b', 'build.1'])
         self.assertIn('TOY-T-002 changed files', self.told['clear-1.1'])
         self.assertIn('Other tickets were merged', self.told['clear-1-review-1-a'])
@@ -160,7 +162,7 @@ class ManyTest(Play):
     def test_the_owner_is_asked_if_the_text_of_the_ticket_is_another_one_now(self):
         self.play()
         note = self.project / 'tickets/TOY-T-001-halve.md'
-        note.write_text(note.read_text() + '- [[docs/adr/ADR-009-later]]\n')
+        note.write_text(note.read_text().replace('Scenario:', '- [[docs/adr/ADR-009-later]]\n\nScenario:'))
         self.merged({'src/late.py': 'LATE = 1\n'})
         self.play()  # A link is no other text.
         note.write_text(note.read_text().replace('Then 4', 'Then 5'))
@@ -168,7 +170,14 @@ class ManyTest(Play):
         with self.assertRaisesRegex(Waiting, 'text of TOY-T-001 has changed'):
             self.play()
         self.answer('yes')
-        self.assertEqual(self.play().record.stands()[0], 'finished')
+        note.write_text(note.read_text().replace('Halve a number', 'Round up'))
+        self.commit()
+        seen = self.root / 'runs/toy/toy-t-001/tmp/reading/tickets/TOY-T-001-halve.md'
+        ticket = self.play()  # It is held to the scenario that it began with, and so are its readers.
+        ticket.reading.show(ticket.checks.head())
+        self.assertEqual((ticket.record.stands()[0], ticket.checks.scenarios()), ('finished', ['Halve a number']))
+        self.assertIn('Then 4', seen.read_text())
+        self.assertIn('Round up', self.held(ticket, 'tickets/TOY-T-001-halve.md'))
 
     def test_who_waits_for_whom(self):
         self.commit()
@@ -213,7 +222,7 @@ class ManyTest(Play):
         self.assertNotEqual(ticket.checks.head(), first)
         self.assertIn('main-1-check-1: full check', [one['step'] for one in ticket.record.lines()])
         self.assertIn('third', self.held(ticket, 'src/third.py'))
-        self.assertEqual(ticket.record.state['accepted'], ticket.checks.head())
+        self.assertEqual(ticket.record.state['accepted'], [ticket.checks.head(), ticket.job.start])
         ticket.record.state['link'] = 'one'
         ticket.record.save()
         self.github['one'] = 'MERGED'
@@ -227,10 +236,12 @@ class ManyTest(Play):
         done = len(self.calls)
         third = THIRD['src/third.py']
         self.merged({'src/half.py': third, 'test/unit/test_third.py': THIRD['test/unit/test_third.py'].replace('src.third', 'src.half')})
-        self.do('main-1.1', {'src/half.py': GOOD + third})
+        self.says['main-1.1'] = 'READY'  # It is not: the merge is still open.
+        self.do('main-1-repair-1.1', {'src/half.py': GOOD + third})
         ticket = self.play()
-        self.assertEqual(self.calls[done], 'main-1.1')
-        self.assertEqual(set(self.calls[done + 1:]), {'main-1-review-1-c', 'main-1-review-1-o', 'main-1-report'})
+        self.assertEqual(self.calls[done:done + 2], ['main-1.1', 'main-1-repair-1.1'])
+        self.assertIn('working tree is not clean', self.told['main-1-repair-1.1'])
+        self.assertEqual(set(self.calls[done + 2:]), {'main-1-review-1-c', 'main-1-review-1-o', 'main-1-report'})
         self.assertIn('both versions in them, in a merge that is not finished: src/half.py', self.told['main-1.1'])
         self.assertEqual(self.held(ticket, 'src/half.py'), GOOD + third)
 
@@ -277,6 +288,10 @@ class ManyTest(Play):
             checked = self.root / 'runs/toy/toy-t-002'
             with mock.patch('factory.ticket.Ticket.ready', lambda one: one.job.save(checked / 'job.json') or True):
                 self.assertEqual(main(['ready', 'toy-t-002'], self.project), 0)
+            cut = Record(checked)
+            self.assertFalse(cut.begun())
+            cut.state['writing'] = 'design.1'
+            self.assertTrue(cut.begun())  # An architect that was cut off may have committed something.
             self.assertEqual(main(['start', 'toy-t-002'], self.project), 1)  # That it was checked changes nothing.
             self.merged({'src/late.py': 'LATE = 1\n'}, 'one')
             self.assertEqual(main(['start', 'toy-t-002'], self.project), 0)
@@ -327,6 +342,23 @@ class LineTest(Play):
                 order.append('free again')
         self.assertEqual(order, ['waited', 'its turn', 'free again'])
         self.assertEqual([one['step'] for one in record.lines()], ['waits in line for the full checks'])
+
+    def test_time_in_line_counts_once_and_not_while_the_ticket_waits_for_itself(self):
+        record, now = self.ticket().record, [100.0]
+        rested = []
+        record.rest = rested.append
+        mine = Line(self.root / 'line', record)
+        with mock.patch.object(line, 'places', lambda: 1):
+            for who, counted in ((Line(self.root / 'line', record), [5.0]), (mine, [])):
+                rested.clear()
+                first = who.turn()
+                first.__enter__()
+
+                def slept(_, first=first):
+                    now[0] += 5
+                    first.__exit__(None, None, None)
+                with mock.patch.object(line, 'time', SimpleNamespace(monotonic=lambda: now[0], sleep=slept)), mine.turn():
+                    self.assertEqual(rested, counted)
 
 
 if __name__ == '__main__':

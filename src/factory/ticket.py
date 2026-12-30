@@ -115,11 +115,12 @@ class Ticket:
         def thorough(head, step):
             """With the full check and the planted bugs: once on the build, once on the finished ticket, and never twice on
             one commit."""
-            if head == self.record.state.get('accepted'):
+            # On a newer main branch the same commit is not accepted: that has to be joined, also if an agent left it undone.
+            if [head, self.job.start] == self.record.state.get('accepted'):
                 return None
             problem = self.checks.build(head, step) if head != designed else NOTHING
             if not problem:
-                self.record.state['accepted'] = head
+                self.record.state['accepted'] = [head, self.job.start]
                 self.others.hold(self.checks.code(head))
             return problem
 

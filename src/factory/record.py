@@ -130,7 +130,7 @@ class Record:
 
     def begun(self):
         """Whether an agent has done something. Until then the ticket can still start from a newer commit."""
-        return bool(self.state['done'].keys() - {'ready'})
+        return bool(self.state['done'].keys() - {'ready'} or self.state.get('writing'))
 
     def end(self):
         if self.since:
