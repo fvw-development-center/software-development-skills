@@ -29,8 +29,11 @@ class Prompts:
     @classmethod
     def plain(cls, name, **values):
         """A text that belongs to no ticket."""
-        values = {'WORKFLOW': cls.text('workflow.md').replace('{{MIN_SCORE}}', str(Settings.min_score)), **values}
-        return re.sub(r'\{\{([A-Z_]+)\}\}', lambda found: values[found[1]], cls.text(name))
+        values = {'WORKFLOW': cls.text('workflow.md'), 'INTAKE': cls.text('intake.md'), 'MIN_SCORE': str(Settings.min_score), **values}
+        text = cls.text(name)
+        for _ in range(2):  # The workflow and the intake hold names themselves.
+            text = re.sub(r'\{\{([A-Z_]+)\}\}', lambda found: values[found[1]], text)
+        return text
 
     def fill(self, name, **more):
         text, values = self.text(name), {**self.values, **more}
