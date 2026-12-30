@@ -130,6 +130,15 @@ class StartTest(Play):
                 self.assertEqual(self.ticket().job.title, 'Halve numbers')
 
 
+class UpdateTest(Play):
+    def test_a_run_goes_on_with_a_version_that_does_not_know_all_of_its_settings_any_more(self):
+        self.play()
+        kept = self.root / 'runs/toy/toy-t-001/job.json'
+        saved = json.loads(kept.read_text())
+        kept.write_text(json.dumps({**saved, 'gone': 1, 'settings': {**saved['settings'], 'gone_too': 2}}))
+        self.assertEqual(self.play().record.stands()[0], 'finished')
+
+
 class HelpTest(Play):
     """What reaches the orchestrator, and what only the owner may answer."""
 
@@ -229,7 +238,14 @@ class HelpTest(Play):
         self.assertEqual(main(['answer', 'toy-t-001', 'stop'], self.project), 0)
         self.assertEqual(main(['run', 'toy-t-001'], self.project), 4)
         self.assertEqual(main(['run', 'toy-t-009'], self.project), 1)
-        self.assertEqual(main(['allow', 'toy-t-001', 'merge'], self.project), 2)
+        self.assertEqual(main(['allow', 'toy-t-001', 'deploy'], self.project), 2)
+        self.assertEqual(main(['allow', 'toy-t-001', 'merge'], self.project), 1)  # Only together with a pull request.
+        self.assertEqual(main(['allow', 'toy-t-001', 'merge', 'pull_request'], self.project), 0)
+        self.assertEqual(main(['forbid', 'toy-t-001', 'merge'], self.project), 0)
+        self.assertEqual(self.ticket().record.allowed(), ['pull_request'])
+        self.assertEqual(main(['allow', 'toy-t-001', 'merge'], self.project), 0)
+        self.assertEqual(main(['forbid', 'toy-t-001', 'pull_request'], self.project), 0)
+        self.assertEqual(self.ticket().record.allowed(), [])  # No merge without a pull request.
 
     def listed(self):
         self.assertEqual(main(['list'], self.project), 0)

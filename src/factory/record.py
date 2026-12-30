@@ -211,14 +211,19 @@ class Record:
         Returns the word and all that the owner said."""
         if key in self.owner['answers']:
             answer = self.owner['answers'][key]['answer']
-            if ends(answer):
-                raise Stopped(f'the owner stopped it at "{key}"')
+            self.over()
             first = first_word(answer)
             return first if first in choices else free, answer
         self.state['waiting'] = {'key': key, 'question': question, 'choices': choices, 'free': free}
         self.save()
         self.log('WAITING FOR THE OWNER', question=question, choices=choices)
         raise Waiting(question)
+
+    def over(self):
+        """A stop ends the ticket, also if nobody comes to that question again."""
+        for key, given in self.owner['answers'].items():
+            if ends(given['answer']):
+                raise Stopped(f'the owner stopped it at "{key}"')
 
     def ways(self):
         """How the question that waits can be answered."""
@@ -240,14 +245,29 @@ class Record:
         self.save()
         self.log('the owner answered', key=waiting['key'], answer=text)
 
-    def allow(self, what):
-        """Also while the run goes on, which reads it when it needs it and writes nothing there."""
+    def allow(self, what, yes=True):
+        """Also while the run goes on, which reads it each time that it needs it. A merge needs its pull request."""
         self.owner = self._read('owner.json', self.owner)
-        self.owner['allowed'] = sorted({*self.owner['allowed'], *what})
+        allowed = {*self.owner['allowed'], *what} if yes else {*self.owner['allowed']} - {*what}
+        if 'pull_request' not in allowed:
+            if yes and 'merge' in what:
+                raise Trouble('a merge needs a pull request, so allow both')
+            allowed -= {'merge'}
+        if yes and 'merge' in what:  # Whoever said no to a merge and allows it again is asked again.
+            self.owner['answers'] = {key: given for key, given in self.owner['answers'].items()
+                                     if not self._refused(key, given)}
+        self.owner['allowed'] = sorted(allowed)
         self._write('owner.json', self.owner)
 
     def allowed(self):
-        return self._read('owner.json', self.owner)['allowed']
+        """A no to a merge counts until merging is allowed anew, also if nobody comes to that question again."""
+        owner = self._read('owner.json', self.owner)
+        refused = {'merge'} if any(self._refused(key, given) for key, given in owner['answers'].items()) else set()
+        return [one for one in owner['allowed'] if one not in refused]
+
+    @staticmethod
+    def _refused(key, given):
+        return key.startswith('merge-') and first_word(given['answer']) == 'no'
 
     def finding(self, item):
         """Add a finding, or bring its line up to date."""

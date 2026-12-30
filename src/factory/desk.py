@@ -18,7 +18,7 @@ from .telemetry import Telemetry
 
 # Git commands that only read are free without a rule, and a rule for them would also allow writing a file with --output.
 FREE = ['Bash(factory ready *)', 'Bash(factory start *)', 'Bash(factory stop *)', 'Bash(factory wait)', 'Bash(factory list)',
-        'Bash(factory status *)', 'Bash(factory ask *)', 'Bash(git fetch)', 'Bash(git pull --ff-only)']
+        'Bash(factory status *)', 'Bash(factory ask *)', 'Bash(factory forbid *)', 'Bash(git fetch)', 'Bash(git pull --ff-only)']
 OWNER = ['Bash(factory allow *)', 'Bash(factory answer *)', 'Bash(factory talk *)', 'Bash(factory drop *)', 'Bash(git commit *)',
          'Bash(git push)', 'Bash(git push *)', 'Bash(gh *)']
 TOOLS = 'Bash,Read,Grep,Glob,Edit,Write'

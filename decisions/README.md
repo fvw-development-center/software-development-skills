@@ -62,3 +62,4 @@ Each record gives its status, the date, the context, the options with their trad
 - [ADR-056](ADR-056-the-program-comes-with-the-container-and-the-builder-is-another-user.md): The program comes with the container, and the builder is another user
 - [ADR-057](ADR-057-herdr-shows-the-work-and-a-relay-sends-it-to-langfuse.md): Herdr shows the work, and a relay sends it to Langfuse
 - [ADR-058](ADR-058-tickets-run-side-by-side-and-only-the-same-file-makes-one-wait.md): Tickets run side by side, and only the same file makes one wait
+- [ADR-059](ADR-059-the-owner-allows-each-thing-and-only-the-checked-commit-is-merged.md): The owner allows each thing, and only the checked commit is merged

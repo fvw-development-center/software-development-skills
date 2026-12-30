@@ -53,6 +53,7 @@ class Settings:
     failed_tests: str           # the pattern in the output of a run whose tests ran and failed
     commands: dict
     base: str = 'main'          # the branch that tickets start from and go back to
+    merge: str = 'squash'       # how a pull request is merged, if the owner allows that: squash, merge or rebase
     protected: list = field(default_factory=lambda: ['guards/', '.githooks/', '.github/'])
     not_mutated: list = field(default_factory=list)
     shared: list = field(default_factory=lambda: ['CHANGELOG.md', 'docs/DEVELOPMENT-LOG.md'])  # every ticket adds lines there
@@ -92,6 +93,7 @@ class Settings:
         faults += [f'commands.{name} is missing: {means}' for name, means in COMMANDS.items() if not commands.get(name)]
         faults += [f'commands.{name} is not a setting' for name in commands if name not in COMMANDS]
         faults += [f'limits.{name} is not a setting' for name in given.get('limits') or {} if name not in LIMITS]
+        faults += ['merge has to be squash, merge or rebase'] if given.get('merge', 'squash') not in ('squash', 'merge', 'rebase') else []
         if faults:
             raise Trouble(f'{FILE}: ' + '; '.join(faults))
         settings = cls(**given)
@@ -119,6 +121,7 @@ class Job:
     project: str                # the project's own clone
     work: str                   # the folder of the ticket's copies, which the writer owns
     settings: Settings
+
     @property
     def repo(self):
         return f'{self.work}/{Path(self.project).name}'
@@ -130,8 +133,11 @@ class Job:
 
     @classmethod
     def load(cls, path):
+        """As it was kept, without what this version of the factory does not know any more: an update goes on with every run."""
+        def known(kind, saved):
+            return {name: value for name, value in saved.items() if name in {f.name for f in fields(kind)}}
         saved = json.loads(path.read_text())
-        return cls(**{**saved, 'settings': Settings(**saved['settings'])})
+        return cls(**{**known(cls, saved), 'settings': Settings(**known(Settings, saved['settings']))})
 
 
 @dataclass

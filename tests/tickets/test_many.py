@@ -205,16 +205,16 @@ class ManyTest(Play):
         self.answer('yes')
         done = len(self.calls)
         self.play()
-        self.assertEqual(self.calls[done], 'main-2.1')  # The builder reads it again, and so do the last readers.
-        self.assertIn('has changed too, and the new one counts', self.told['main-2.1'])
-        self.assertIn('main-2-review-1-c', self.calls[done:])
+        self.assertEqual(self.calls[done], 'after-2.1')  # The builder reads it again, and so do the last readers.
+        self.assertIn('has changed too, and the new one counts', self.told['after-2.1'])
+        self.assertIn('after-2-review-1-c', self.calls[done:])
         note.write_text(note.read_text().replace('Halve a number', 'Round up'))
         self.commit()
         with self.assertRaises(Waiting):
             self.play()
         self.answer('yes')
-        self.do('main-3.1', {'docs/architecture/proof.md': PROVEN.replace('Halve a number', 'Round up')})
-        self.says['main-3-review-1-c'] = {'scenarios': [{'scenario': 'Round up', 'met': True}], 'findings': []}
+        self.do('after-3.1', {'docs/architecture/proof.md': PROVEN.replace('Halve a number', 'Round up')})
+        self.says['after-3-review-1-c'] = {'scenarios': [{'scenario': 'Round up', 'met': True}], 'findings': []}
         ticket = self.play()
         self.assertEqual((ticket.record.stands()[0], ticket.checks.scenarios()), ('finished', ['Round up']))
 
@@ -259,7 +259,7 @@ class ManyTest(Play):
         ticket = self.play()
         self.assertEqual(self.calls[done:], [])  # Its own change is the same, so nobody reads it again.
         self.assertNotEqual(ticket.checks.head(), first)
-        self.assertIn('main-1-check-1: full check', [one['step'] for one in ticket.record.lines()])
+        self.assertIn('after-1-check-1: full check', [one['step'] for one in ticket.record.lines()])
         self.assertIn('third', self.held(ticket, 'src/third.py'))
         self.assertEqual(ticket.record.state['accepted'], [ticket.checks.head(), ticket.job.start])
         ticket.record.state['link'] = 'one'
@@ -275,29 +275,29 @@ class ManyTest(Play):
         done = len(self.calls)
         third = THIRD['src/third.py']
         self.merged({'src/half.py': third, 'test/unit/test_third.py': THIRD['test/unit/test_third.py'].replace('src.third', 'src.half')})
-        self.says['main-1.1'] = 'READY'  # It is not: the merge is still open.
-        self.do('main-1-repair-1.1', {'src/half.py': GOOD + third})
+        self.says['after-1.1'] = 'READY'  # It is not: the merge is still open.
+        self.do('after-1-repair-1.1', {'src/half.py': GOOD + third})
         ticket = self.play()
-        self.assertEqual(self.calls[done:done + 2], ['main-1.1', 'main-1-repair-1.1'])
-        self.assertIn('working tree is not clean', self.told['main-1-repair-1.1'])
-        self.assertEqual(set(self.calls[done + 2:]), {'main-1-review-1-c', 'main-1-review-1-o', 'main-1-report'})
-        self.assertIn('both versions in them, in a merge that is not finished: src/half.py', self.told['main-1.1'])
+        self.assertEqual(self.calls[done:done + 2], ['after-1.1', 'after-1-repair-1.1'])
+        self.assertIn('working tree is not clean', self.told['after-1-repair-1.1'])
+        self.assertEqual(set(self.calls[done + 2:]), {'after-1-review-1-c', 'after-1-review-1-o', 'after-1-report'})
+        self.assertIn('both versions in them, in a merge that is not finished: src/half.py', self.told['after-1.1'])
         self.assertEqual(self.held(ticket, 'src/half.py'), GOOD + third)
 
     def test_what_breaks_the_ticket_on_the_new_main_branch_goes_to_the_builder(self):
         self.play()
         self.merged({'guards/rule': 'strict', 'test/unit/test_all.py': THIRD['test/unit/test_third.py'].replace('src.third', 'src.half')})
-        self.do('main-1-repair-1.1', {'src/half.py': GOOD + THIRD['src/third.py']})
+        self.do('after-1-repair-1.1', {'src/half.py': GOOD + THIRD['src/third.py']})
         self.play()
-        self.assertIn('full check fails', self.told['main-1-repair-1.1'])
-        self.assertIn('main-1-review-1-c', self.calls)
+        self.assertIn('full check fails', self.told['after-1-repair-1.1'])
+        self.assertIn('after-1-review-1-c', self.calls)
 
     def test_a_decision_record_with_a_number_that_is_taken_is_refused(self):
         ticket = self.copied()
         self.merged({'docs/adr/ADR-001-other.md': ADR, 'docs/README.md': '# Index\n[[adr/ADR-001-other]]\n'})
         sh(self.does['design.1'], ticket.job.repo)
         self.assertIsNone(ticket.checks.design(ticket.checks.head(), False))
-        self.assertEqual(ticket.branch.join('main-1', ticket.branch.newer()), '')
+        self.assertEqual(ticket.branch.join('after-1', ticket.branch.newer()), '')
         self.assertIn('ADR-001-half.md has the number of docs/adr/ADR-001-other.md', ticket.checks.design(ticket.checks.head(), False))
 
     def test_a_design_has_to_name_its_files(self):

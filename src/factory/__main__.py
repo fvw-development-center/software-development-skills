@@ -11,7 +11,9 @@
   factory talk TICKET TEXT         what the owner says to its orchestrator, which counts it as theirs; also while it goes on
   factory ask TICKET TEXT          a question to its orchestrator from somebody else
   factory answer TICKET TEXT       the owner's answer to a question that waits; then run again
-  factory allow TICKET WHAT...     what may be published: pull_request, issues; also while the run goes on
+  factory allow TICKET WHAT...     what the owner allows, also while it goes on: pull_request, issues for what is left, and merge,
+                                   which merges the pull request once everything is green
+  factory forbid TICKET WHAT...    takes that back, for what has not happened yet
   factory list                     every run of this machine and how it stands, one JSON object on each line
   factory models [FOLDER]          the models that a project uses through OMP, or the factory by itself, as JSON
   factory desk                     the orchestrator that writes tickets with the owner and follows them
@@ -34,9 +36,9 @@ from factory.record import Stopped, Trouble, Waiting  # noqa: E402
 from factory.settings import Home, git, omp_models, open_job  # noqa: E402
 from factory.ticket import Ticket  # noqa: E402
 
-COMMANDS = {'ready': False, 'run': False, 'status': False, 'talk': True, 'ask': True, 'answer': True, 'allow': True}
-STARTS = ('ready', 'run', 'allow')  # The others are about a run that is there.
-PUBLISHED = {'pull_request', 'issues'}
+COMMANDS = {'ready': False, 'run': False, 'status': False, 'talk': True, 'ask': True, 'answer': True, 'allow': True, 'forbid': True}
+STARTS = ('ready', 'run', 'allow', 'forbid')  # The others are about a run that is there.
+PUBLISHED = {'pull_request', 'issues', 'merge'}
 WORK = '/factory/work'  # the projects of a container
 
 
@@ -84,7 +86,7 @@ def main(argv, project='.'):
         print(f'factory: {why}', file=sys.stderr)
         return 1
     if len(argv) < 2 or argv[0] not in COMMANDS or bool(' '.join(argv[2:]).strip()) != COMMANDS[argv[0]] \
-            or argv[0] == 'allow' and not set(argv[2:]) <= PUBLISHED:
+            or argv[0] in ('allow', 'forbid') and not set(argv[2:]) <= PUBLISHED:
         print(__doc__)
         return 2
     command, name, text = argv[0], argv[1], ' '.join(argv[2:])
@@ -97,8 +99,8 @@ def main(argv, project='.'):
             print(json.dumps(ticket.status(), indent=1, ensure_ascii=False))
         elif command in ('talk', 'ask'):
             print(ticket.orchestrator.talk(text, owner=command == 'talk'))
-        elif command == 'allow':
-            ticket.record.allow(argv[2:])
+        elif command in ('allow', 'forbid'):
+            ticket.record.allow(argv[2:], yes=command == 'allow')
         else:
             ticket.record.begin()
             if command == 'answer':
