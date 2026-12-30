@@ -189,6 +189,20 @@ class LandingTest(Play):
         self.assertTrue((ticket.reading.folder.parent / 'seen').exists())
         self.assertEqual(ticket.record.stands()[0], 'merged')
 
+    def test_whoever_is_asked_while_a_new_text_is_taken_in_sees_that_text(self):
+        self.play()
+        note = self.project / 'tickets/TOY-T-001-halve.md'
+        note.write_text(note.read_text().replace('Scenario:', 'It also halves zero.\n\nScenario:', 1))
+        with self.assertRaisesRegex(Waiting, 'has changed'):
+            self.play()
+        self.answer('yes')
+        self.says['after-1.1'] = 'STOPPED: puzzled'
+        self.way('after-1.1-stopped', 'continue', 'zero stays zero')
+        self.does['after-1.1-stopped-orchestrator'] = 'grep -q "halves zero" tickets/TOY-T-001-halve.md'
+        self.play()
+        self.assertNotIn('after-1.1-stopped-orchestrator-again', self.calls)
+        self.assertIn('zero stays zero', self.told['after-1.2'])
+
     def test_a_correction_that_was_cut_off_goes_on_before_the_main_branch_is_looked_at(self):
         self.checks = red()
         self.way('after-1', 'correct', 'use a free port')

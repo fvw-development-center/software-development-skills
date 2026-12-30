@@ -53,6 +53,7 @@ class Landing:
         t = self.ticket
         own = self.record.once(f'{name}-own', lambda: t.checks.own_change(head))
         told = t.branch.join(name, commit)
+        t.reading.show(t.checks.head())  # If the builder does not know how to go on, somebody has to look at them.
         if told:
             t.authors.write(name, 'builder', t.prompts.fill('join.md', TOLD=told))
         joined = t.authors.settled(name, 'builder', t.thorough)

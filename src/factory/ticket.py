@@ -113,7 +113,7 @@ class Ticket:
             state['head'] = self.build()
             self.record.save()
         else:
-            self.reading.show(state['head'])  # Whoever is asked something from here on may look at the files.
+            self.reading.show(self.checks.head())  # Whoever is asked something from here on may look at the files.
         head = self.landing.on_top(state['head'])
         self.record.once('finished', lambda: self.record.log('FINISHED', head=head) or head)
         self.orchestrator.report()
