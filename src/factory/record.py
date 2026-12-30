@@ -1,5 +1,6 @@
 """What a run keeps: state.json, log.jsonl with progress.txt for people, findings.json, owner.json, said.jsonl and report.md.
 Nothing else outlives it."""
+from contextlib import contextmanager
 from datetime import datetime, timezone
 import fcntl
 import json
@@ -11,6 +12,7 @@ import uuid
 
 
 GOING = 'going'     # there while a program works on the run, and still there if the program was cut off
+MERGED = 'merged'   # there once the project's main branch holds the ticket
 
 
 class Waiting(Exception):
@@ -29,6 +31,17 @@ class Trouble(Exception):
 
 def now():
     return datetime.now(timezone.utc).isoformat(timespec='seconds')
+
+
+@contextmanager
+def alone(path):
+    """One program at a time with this file or folder."""
+    held = os.open(path, os.O_RDONLY)
+    try:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(held)
 
 
 def in_words(line):
@@ -106,12 +119,18 @@ class Record:
     def stands(self):
         """What a run does now, in a word, and the question if one waits for the owner."""
         if self.busy():
-            return 'works', None
+            return (f'waits for {", ".join(self.state["waits"])}' if self.state.get('waits') else 'works'), None
+        if (self.folder / MERGED).exists():
+            return 'merged', None
         if self.state.get('waiting'):
             return 'waits for you', self.state['waiting']['question']
         if any(ends(given['answer']) for given in self.owner['answers'].values()):
             return 'stopped', None
         return ('finished' if self.state.get('ended') else 'stands still'), None
+
+    def begun(self):
+        """Whether an agent has done something. Until then the ticket can still start from a newer commit."""
+        return bool(self.state['done'].keys() - {'ready'} or self.state.get('writing'))
 
     def end(self):
         if self.since:
@@ -121,6 +140,11 @@ class Record:
 
     def minutes(self):
         return self.state['minutes'] + ((time.time() - self.since) / 60 if self.since else 0)
+
+    def rest(self, seconds):
+        """This time was spent waiting for others, so it does not count."""
+        with self.lock:
+            self.since += seconds
 
     def save(self):
         with self.lock:

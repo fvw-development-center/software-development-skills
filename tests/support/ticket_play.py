@@ -39,7 +39,8 @@ NEW = ('import unittest\nfrom src.half import half\nclass T(unittest.TestCase):\
 MINUS = NEW + '    def test_minus(self): self.assertEqual(half(-1), 0)\n'
 GOOD = 'def half(n):\n    if n == 0: return 0\n    return n // 2\n'
 TABLE = ('# Proof\n\n## TOY-T-001\n\n| Scenario | How | Level | Refuses | Test |\n|---|---|---|---|---|\n'
-         '| Halve a number | call it | unit | rounding up | %s |\n')
+         '| Halve a number | call it | unit | rounding up | %s |\n\n'
+         'Files: `src/half.py`,\n`test/unit/test_half.py`\n')
 NOTE = '# TOY-T-001: Halve numbers\n\nScenario: Halve a number\nGiven 9 Then 4\n\n## Architecture References\n'
 SETTINGS = {
     'docs': 'docs/', 'tickets': 'tickets/', 'product': ['src/'], 'test_support': ['test/'], 'test_file': r'test_\w+\.py$',
@@ -83,7 +84,9 @@ class Play(unittest.TestCase):
             (self.project / path).parent.mkdir(parents=True, exist_ok=True)
             (self.project / path).write_text(text)
         sh('git init -q -b main . && git config user.name t && git config user.email t@localhost', self.project)
-        places = {'XDG_STATE_HOME': str(self.root / 'state'), 'SOFTWARE_FACTORY_RUNS': str(self.root / 'runs'), 'SOFTWARE_FACTORY_COPIES': str(self.root / 'copies'),
+        # Every command runs in a login shell. One that reads the login files of whoever runs the tests can be ten times slower.
+        (self.root / 'home').mkdir()
+        places = {'HOME': str(self.root / 'home'), 'XDG_STATE_HOME': str(self.root / 'state'), 'SOFTWARE_FACTORY_RUNS': str(self.root / 'runs'), 'SOFTWARE_FACTORY_COPIES': str(self.root / 'copies'),
                   'GIT_CONFIG_GLOBAL': '/dev/null', 'GIT_CONFIG_NOSYSTEM': '1'}
         self.print = mock.Mock()
         for patch in (mock.patch.dict(HARNESSES, claude=self.agent), mock.patch.dict(os.environ, places),
@@ -109,9 +112,9 @@ class Play(unittest.TestCase):
         if said is None:
             said = {'architect': 'READY', 'builder': 'READY', 'orchestrator': {'report': 'All is well.', 'look_at': []}
                     }.get(message.seat, NONE)
-            if re.fullmatch(r'(last-reader|final-recheck-\d+)-\d+-c(-again)?', step):
+            if re.fullmatch(r'(last-reader|.*final-recheck-\d+|main-\d+-review)-\d+-c(-again)?', step):
                 said = {'scenarios': [{'scenario': 'Halve a number', 'met': True}], 'findings': []}
-            elif re.fullmatch(r'(code-review|second-look|last-reader|final-recheck-\d+)-\d+-o(-again)?', step):
+            elif re.fullmatch(r'(code-review|second-look|last-reader|.*final-recheck-\d+|main-\d+-review)-\d+-o(-again)?', step):
                 said = {'compared': [], 'changed': [], 'findings': []}
             elif step == 'second-look':
                 said = {'correct': []}
@@ -159,7 +162,7 @@ class Play(unittest.TestCase):
     def copied(self):
         """A ticket whose copy is there, and nothing done yet."""
         ticket = self.ticket()
-        ticket.copy()
+        ticket.branch.make()
         return ticket
 
     def answer(self, text):

@@ -4,7 +4,7 @@ Review the design of ticket {{TICKET}} in this directory before anything is buil
 - The project's conventions: AGENTS.md. Its technical documents: {{DOCS}}.
 - The design: CHANGE.patch (this file is not part of it). The directory holds the result, together with the code it will be built on.
 
-Ask: if someone built exactly this, would the ticket be met? Look for an acceptance scenario it cannot meet; behaviour left open that a builder would have to guess; failure, shutdown, timing and simultaneous events it does not cover; a claim about the existing code that is not true; a row of the proof table that a wrong product would pass; limits, special cases and other parts that no ticket needs, which are better removed than corrected; and a decision that hides what it costs.
+Ask: if someone built exactly this, would the ticket be met? Look for an acceptance scenario it cannot meet; behaviour left open that a builder would have to guess; failure, shutdown, timing and simultaneous events it does not cover; a claim about the existing code that is not true; a row of the proof table that a wrong product would pass; a file that has to change and is missing in its line "Files:"; limits, special cases and other parts that no ticket needs, which are better removed than corrected; and a decision that hides what it costs.
 
 {{WEIGHT}}
 

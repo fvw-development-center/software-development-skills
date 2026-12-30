@@ -58,7 +58,7 @@ The commands:
 | `mutation` | plants small bugs in `{files}`, paths with commas between them, and runs the fast tests for each |
 | `mutation_report` | not a command: the path of the report it leaves, in the [JSON format of mutation testing](https://github.com/stryker-mutator/mutation-testing-elements/tree/master/packages/report-schema) |
 
-Tests that start containers can use the Docker of the factory's container.
+Tests that start containers can use the Docker of the factory's container. Several tickets run at the same time, so tests must not need a fixed port or container name.
 
 ## What has a default
 
@@ -67,11 +67,12 @@ Tests that start containers can use the Docker of the factory's container.
 | `base` | `main` | the branch that tickets start from and go back to |
 | `protected` | `guards/`, `.githooks/`, `.github/` | what a ticket may not change. `factory.json` is always one of them |
 | `min_score` | `80` | per cent of the planted bugs that the fast tests must notice |
+| `shared` | `CHANGELOG.md`, `docs/DEVELOPMENT-LOG.md` | files outside `docs` to which every ticket adds lines. They make no ticket wait for another, and Git keeps the lines of both |
 | `mutated` | all | a pattern of the product files that the tool for planted bugs can read |
 | `not_mutated` | none | product folders without planted bugs, such as generated code |
 | `index` | `README.md` in `docs` | the page that has to link every new document |
 | `overview` | `architecture/overview.md` in `docs` | the overview of the architecture. While it is missing, the first ticket designs the whole epic |
-| `proof_table` | `architecture/proof.md` in `docs` | the table that names the tests of each scenario |
+| `proof_table` | `architecture/proof.md` in `docs` | the table that names the tests of each scenario, and the files that each ticket changes |
 | `workspace` | nothing | what agents have to know to work here, as text |
 | `seats` | see below | which model does what |
 | `readers` | see below | who reads at which point |
@@ -93,6 +94,7 @@ One Markdown file in `tickets`, named like `SHOP-T-001.md` or `SHOP-T-001-retry-
 
 - its title, as the first heading or after `Title:`;
 - its acceptance scenarios, each starting with `Scenario: ` and a title of its own;
-- if it has a `status` in its frontmatter, `Ready` or `In Progress`.
+- if it has a `status` in its frontmatter, `Ready` or `In Progress`;
+- if it needs another ticket first, that ticket's name in a line `Dependencies: SHOP-T-001`.
 
 A ticket may add links to its note, and changes nothing else in it.

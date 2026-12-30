@@ -11,6 +11,11 @@ def squeezed(text):
     return re.sub(r'\s+', ' ', text).strip()
 
 
+def wording(note):
+    """The text of a ticket without its head and without links to the documents, which may come at any time."""
+    return re.sub(r'^\s*- \[\[.+\]\][ \t]*(?:\n|\Z)', '', re.sub(r'\A---\n.*?\n---\n', '', note, flags=re.S), flags=re.M)
+
+
 class Checks:
     """The commits of a ticket. Each method that judges returns what is wrong, or None."""
 
@@ -34,9 +39,19 @@ class Checks:
         return self.git(f'-c core.quotePath=false diff --name-only --no-renames --diff-filter={kinds} '
                         f'{since or self.job.start} {head}').splitlines()
 
+    def code(self, head):
+        """The files outside the documents that the ticket changes."""
+        return [path for path in self.changed(head) if self.own(path)]
+
+    def own(self, path):
+        """Whether two tickets that change this file get in each other's way."""
+        return not path.startswith((self.c.docs, self.c.tickets)) and path not in self.c.shared
+
     def scenarios(self):
-        note = self.show(self.job.start, self.job.file) or ''
-        return [name.strip() for name in re.findall(r'^\s*Scenario(?: Outline)?:\s*(.+)$', note, re.M)]
+        return [name.strip() for name in re.findall(r'^\s*Scenario(?: Outline)?:\s*(.+)$', self.wording(self.job.start), re.M)]
+
+    def wording(self, commit):
+        return wording(self.show(commit, self.job.file) or '')
 
     def copy(self, name, head):
         """A clean copy of a commit, ready to run."""
@@ -78,12 +93,29 @@ class Checks:
         return [line for line in new if line in bad and line not in old] + [line for line in old if line not in new] \
             or ['the order of its lines']
 
-    def rows(self, head):
-        """The rows of this ticket in the proof table, by scenario."""
+    def section(self, head):
+        """What the proof table says about this ticket."""
         text = self.show(head, self.c.proof_table) or ''
         part = re.search(rf'^##\s+{re.escape(self.job.ticket)}\b.*?$(.*?)(?=^##\s|\Z)', text, re.M | re.S)
+        return part[1] if part else ''
+
+    def planned(self, head):
+        """The files that the ticket will change, as its design lists them there, without the documents. The overview counts
+        while there is none, because only one ticket can design the whole."""
+        line = re.search(r'^Files:(.*(?:\n(?!\s*$|\s*\||Files:).+)*)', self.section(head), re.M)
+        files = {path.removeprefix('./') for path in re.findall(r'`([^`]+)`', line[1] if line else '')}
+        whole = {self.c.overview} if self.show(self.job.start, self.c.overview) is None else set()
+        return sorted({*filter(self.own, files)} | whole)
+
+    def own_change(self, head):
+        """The ticket's change without its documents, in a form that is the same on another starting commit."""
+        without = ' '.join(shlex.quote(f':(exclude){path}') for path in (self.c.docs, self.c.tickets, *self.c.shared))
+        return self.git(f'diff {self.job.start} {head} -- . {without} | git patch-id --verbatim').split(' ')[0]
+
+    def rows(self, head):
+        """The rows of this ticket in the proof table, by scenario."""
         names, found = self.scenarios(), {}
-        for line in (part[1] if part else '').splitlines():
+        for line in self.section(head).splitlines():
             line = squeezed(line)
             # One title can be a part of another one; the row is that of the longest.
             held = [name for name in names if squeezed(name).lower() in line.lower()]
@@ -91,15 +123,43 @@ class Checks:
                 found.setdefault(max(held, key=len), line)
         return {name: found.get(name) for name in names}
 
+    def lost(self, head):
+        """What other tickets wrote into the common pages has to stay there."""
+        def proofs(commit):
+            """Each section, the first cell of each of its rows, and whether that names a test."""
+            found, section = set(), ''
+            for line in (self.show(commit, self.c.proof_table) or '').splitlines():
+                section = squeezed(line[2:]) if line.startswith('## ') else section
+                cell = squeezed(line.split('|')[1]).strip('-: ') if line.startswith('|') else ''
+                found.add(f'{section}: {cell}' if cell else section)
+                if cell and any(re.search(self.c.test_file, path) for path in re.findall(r'`([^`]+)`', line)):
+                    found.add(f'{section}: {cell}, with its test')
+            return {one for one in found if one and not re.match(rf'{re.escape(self.job.ticket)}\b', one)}
+
+        def links(commit):
+            return set(re.findall(r'\[\[[^\]|#]+', self.show(commit, self.c.index) or ''))
+        start, there = self.job.start, self.git(f'-c core.quotePath=false ls-tree -r --name-only {head}').splitlines()
+        pages = {PurePosixPath(path).stem for path in there}
+        sections = sorted(proofs(start) - proofs(head))
+        gone = sorted(link for link in links(start) - links(head) if PurePosixPath(link[2:]).name.removesuffix('.md') in pages)
+        return [f'{path} has lost what others wrote there: {what}. Put it back.'
+                for path, what in ((self.c.proof_table, sections), (self.c.index, gone)) if what]
+
     def documents(self, head):
         """Faults in the documents that this ticket added."""
-        faults, index = [], self.show(head, self.c.index) or ''
+        faults, index = self.lost(head), self.show(head, self.c.index) or ''
         for path in self.changed(head, kinds='A'):
             if not (path.startswith(self.c.docs) and path.endswith('.md')):
                 continue
             if path != self.c.index and PurePosixPath(path).stem not in index:
                 faults.append(f'{path} is not linked from {self.c.index}.')
             if '/adr/' in path:
+                # Such as ADR-007 or 0007, and not the year of a date.
+                number, folder = re.match(r'[A-Za-z]+-\d+|\d{3,4}(?!-\d\d-)', PurePosixPath(path).name), PurePosixPath(path).parent
+                same = number and [one for one in self.git(f'-c core.quotePath=false ls-tree --name-only {head} {shlex.quote(f"{folder}/")}').splitlines()
+                                   if one != path and re.match(rf'{number[0]}\b', PurePosixPath(one).name)]
+                if same:
+                    faults.append(f'{path} has the number of {same[0]}. Give it the next free one, also where it is linked or named.')
                 text = self.show(head, path)
                 missing = [name for name in HEADINGS if not re.search(rf'^##\s+{name}\b', text, re.M)]
                 if missing:
@@ -117,6 +177,10 @@ class Checks:
         missing = [name for name, row in self.rows(head).items() if not row]
         if missing:
             faults.append(f'{self.c.proof_table} has no row under "## {self.job.ticket}" for these scenarios: {missing}.')
+        files = [path for path in self.planned(head) if path != self.c.overview]
+        if not files or any(re.search(r'[*\s]|^/|/$', path) for path in files):
+            faults.append(f'{self.c.proof_table} needs under "## {self.job.ticket}" a line that begins with "Files:" and names every '
+                          'file outside the documents that the ticket will change or add, each with its whole path in backticks.')
         if whole_epic and self.show(head, self.c.overview) is None:
             faults.append(f'{self.c.overview} is missing.')
         return '\n'.join(faults) or None
@@ -174,7 +238,7 @@ class Checks:
 
     def full(self, head, step):
         """The project's own full check, on a clean copy."""
-        done = self.place.run(self.commands['full'], self.copy('full', head), minutes=45, name=f'{step}-full')
+        done = self.place.run(self.commands['full'], self.copy('full', head), minutes=45, name=f'{step}-full', heavy=True)
         self.record.log(f'{step}: full check', passes=done.code == 0)
         if done.code == 0:
             return None
@@ -209,7 +273,7 @@ class Checks:
     def plant(self, files, place, name):
         """The report of a run with planted bugs, or None if it did not work, and the end of its output. Such a tool may
         also end with an error because too few bugs were noticed, so that says nothing if every bug has a result."""
-        run = self.place.run(self.commands['mutation'].replace('{files}', ','.join(files)), place, minutes=60, name=name)
+        run = self.place.run(self.commands['mutation'].replace('{files}', ','.join(files)), place, minutes=60, name=name, heavy=True)
         report = read_report(self.place.run(f'cat {self.commands["mutation_report"]}', place).out)
         output = run.text[-3000:]
         if report and run.code and (report[3] or not report[0] + len(report[1])):
@@ -222,7 +286,7 @@ class Checks:
         Returns what is wrong, or None."""
         place = self.copy('tools', self.job.start)
         for name in ('generate', 'types', 'fast_tests', 'tests'):
-            done = self.place.run(self.commands[name], place, minutes=30, name=f'ready-{name}')
+            done = self.place.run(self.commands[name], place, minutes=30, name=f'ready-{name}', heavy=True)
             if done.code:
                 return f'commands.{name} fails before any change: {done.text[-900:]}'
         listed = [line.split(None, 4) for line in self.git(f'ls-tree -r -l {self.job.start}').splitlines()]
@@ -270,7 +334,7 @@ class Checks:
                      if path.startswith(folders)]
             if paths:
                 self.place.run(f'xargs -d "\\n" {command}', place, given='\n'.join(paths), check=True)
-        return self.place.run(self.commands['tests'], place, minutes=30, name=f'{step}-old-tests')
+        return self.place.run(self.commands['tests'], place, minutes=30, name=f'{step}-old-tests', heavy=True)
 
 
 def read_report(text):

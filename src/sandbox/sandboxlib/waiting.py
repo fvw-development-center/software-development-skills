@@ -55,6 +55,7 @@ def judge(agents, tickets):
     else:
         beside = [shown(f"{one['ticket']} stands still; go on with `factory start {one['ticket']}` in {one['project']}")
                   for one in tickets if one['stands'] == 'stands still']
+        beside += [shown(f"{one['ticket']} {one['stands']}") for one in tickets if one['stands'].startswith('waits for ') and one['stands'] != 'waits for you']
     states = {agent['state'] for agent in agents}
     unclear = [f'the state of {_named(agent)} is unknown' for agent in agents if agent['state'] not in ('blocked', 'working', 'idle', 'done')]
     stands = {one['stands'] for one in tickets or ()}
@@ -62,7 +63,8 @@ def judge(agents, tickets):
         return 'waits for you', beside
     if tickets is None:
         return 'unknown', beside + unclear
-    if 'works' in stands or 'working' in states:
+    # One that waits for another ticket goes on by itself.
+    if any(one == 'works' or one.startswith('waits for ') for one in stands) or 'working' in states:
         return 'works', beside + unclear
     if unclear:
         return 'unknown', beside + unclear

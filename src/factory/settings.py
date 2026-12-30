@@ -10,7 +10,7 @@ from pathlib import Path
 import re
 import subprocess
 
-from .record import Trouble
+from .record import Trouble, alone
 
 FILE = 'factory.json'
 STARTS = ('Ready', 'In Progress')  # The status of a note in its frontmatter, if it has one.
@@ -55,6 +55,7 @@ class Settings:
     base: str = 'main'          # the branch that tickets start from and go back to
     protected: list = field(default_factory=lambda: ['guards/', '.githooks/', '.github/'])
     not_mutated: list = field(default_factory=list)
+    shared: list = field(default_factory=lambda: ['CHANGELOG.md', 'docs/DEVELOPMENT-LOG.md'])  # every ticket adds lines there
     mutated: str = ''           # a pattern of the files that the tool for planted bugs can read; empty for all
     proof_table: str = ''
     index: str = ''
@@ -118,13 +119,14 @@ class Job:
     project: str                # the project's own clone
     work: str                   # the folder of the ticket's copies, which the writer owns
     settings: Settings
-
     @property
     def repo(self):
         return f'{self.work}/{Path(self.project).name}'
 
     def save(self, path):
-        path.write_text(json.dumps(asdict(self), indent=1, ensure_ascii=False))
+        new = path.with_suffix('.new')
+        new.write_text(json.dumps(asdict(self), indent=1, ensure_ascii=False))
+        os.replace(new, path)
 
     @classmethod
     def load(cls, path):
@@ -176,7 +178,8 @@ def newest(project):
                               text=True, capture_output=True).stdout.strip()
         base = head.removeprefix('origin/') or 'main'
     if 'origin' in git(project, 'remote').split():
-        git(project, 'fetch', '-q', 'origin', f'+refs/heads/{base}:refs/remotes/origin/{base}')
+        with alone(project):  # Two at once would lock each other out.
+            git(project, 'fetch', '-q', 'origin', f'+refs/heads/{base}:refs/remotes/origin/{base}')
     known = git(project, 'for-each-ref', '--format=%(refname)', f'refs/remotes/origin/{base}', f'refs/heads/{base}').split()
     if not known:
         raise Trouble(f'{project} has no branch {base}')
