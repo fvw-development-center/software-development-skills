@@ -15,7 +15,11 @@ Each ticket has an orchestrator of its own that decides small things for the own
 ## Running tickets
 - `factory ready TICKET` checks without any model that a ticket can start. Do this first with a new ticket, and correct what it names if it is in the ticket.
 - `factory start TICKET...` starts them, or goes on with ones that stand still. They run by themselves, each in a workspace of its own.
-- `factory wait` ends when a ticket finishes, breaks off or needs the owner, and says which. Let it run in the background while tickets run, and start it again after it has ended. Do not ask for the status again and again instead.
+- Any number of tickets can run at the same time. Of those that the owner named, start together all that do not depend on an unfinished one and are not likely to change the same files. Judge that from the tickets and the code, and tell the owner which ones wait for what. A dependency belongs in the ticket, in a line such as "Dependencies: SHOP-T-001".
+- As long as the project has no architecture overview, its first ticket designs the whole. Start that one alone and the others after it is merged.
+- If two that run turn out to change the same file, the later one waits by itself before it builds, until the other is merged. Tell the owner, because it is their merge that lets it go on.
+- When a ticket is merged, start those that waited for it. Start also the finished ones whose pull request is still open: they take in the change, run their checks again and bring the pull request up to date.
+- `factory wait` ends when a ticket finishes, is merged, breaks off, waits for another one or needs the owner, and says which. Let it run in the background while tickets run, and start it again after it has ended. Do not ask for the status again and again instead.
 - `factory list` shows how every ticket stands, `factory status TICKET` one of them, and `factory ask TICKET TEXT` asks its orchestrator something.
 - `factory stop TICKET` ends its program and its agents. It can go on later from its last finished step.
 - {{RUNS}} holds the records, a folder for each ticket: progress.txt, report.md, findings.json, and tmp/ with what every agent was told and answered.

@@ -79,7 +79,10 @@ class Panes:
                 self.open.remove(pane)
                 herdr('pane', 'close', pane)
 
-    def end(self, stands):
+    def stands(self, how):
         if self.id:
-            herdr('workspace', 'rename', self.id, self._label(stands))
-            self.id = self.first = None
+            herdr('workspace', 'rename', self.id, self._label(how))
+
+    def end(self, how):
+        self.stands(how)
+        self.id = self.first = None

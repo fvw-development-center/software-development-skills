@@ -1,9 +1,10 @@
 """The software factory: takes a ticket of this project to a pull request.
 
   factory ready TICKET             check that a run can start, without any model
-  factory start TICKET...          start, or go on from the last finished step; it goes on when this terminal closes
+  factory start TICKET...          start, or go on from the last finished step; it goes on when this terminal closes. A finished
+                                   one takes in what was merged since and publishes what the owner allowed since
   factory run TICKET               the same for one ticket, here in this terminal
-  factory wait                     until a ticket finishes, breaks off or has a question
+  factory wait                     until a ticket finishes, is merged, breaks off, has a question or waits for another one
   factory status TICKET            where it is and what it used
   factory stop TICKET              it does not go on now; start goes on with it from its last finished step
   factory drop TICKET              give the run up; its records are set aside, and start begins at the beginning

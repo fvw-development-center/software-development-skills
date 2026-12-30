@@ -4,7 +4,7 @@ Read first: AGENTS.md; {{TICKET_FILE}} with the epic, intake and decision record
 
 How to work:
 1. Write the tests from the proof table first, and see them fail because the behaviour is missing, before you write the product code. The new tests are run against the old code afterwards and must fail there.
-2. Implement. If the design turns out to be wrong or impossible, correct its document in the same commit and say so in your answer; the reviewers will look at it.
+2. Implement. Other tickets are built at the same time, and the design's line "Files:" keeps them off the files of this one. If you need another file, change only what you must there and add it to that line. If the design turns out to be wrong or impossible, correct its document in the same commit and say so in your answer; the reviewers will look at it.
 3. Fill in the "Test" column of the proof table with the test file, in backticks, and the title of the test. Update the documentation that the change makes wrong or incomplete, {{INDEX}}, and the project's development log if it keeps one.
 4. Use the fast checks while you work. Then commit. The commit hook runs the project's full check, and only a commit that passed it counts.
 

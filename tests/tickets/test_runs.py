@@ -127,7 +127,7 @@ class RunsTest(Play):
         self.assertIn('STOPPED, it can go on later', (folder / 'progress.txt').read_text())
         self.assertEqual(runs.Record(folder).stands()[0], 'stands still')
         ended = runs.Record(folder)
-        ended.state['done']['pull-request'] = 'a link'
+        ended.state['link'] = 'a link'
         ended.save()
         (folder / 'job.json').write_text('{"branch": "factory/toy-t-001", "title": "Halve numbers"}')
         self.assertEqual(main(['wait'], self.project), 0)

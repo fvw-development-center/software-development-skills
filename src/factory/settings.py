@@ -10,7 +10,7 @@ from pathlib import Path
 import re
 import subprocess
 
-from .record import Trouble
+from .record import Trouble, alone
 
 FILE = 'factory.json'
 STARTS = ('Ready', 'In Progress')  # The status of a note in its frontmatter, if it has one.
@@ -176,7 +176,8 @@ def newest(project):
                               text=True, capture_output=True).stdout.strip()
         base = head.removeprefix('origin/') or 'main'
     if 'origin' in git(project, 'remote').split():
-        git(project, 'fetch', '-q', 'origin', f'+refs/heads/{base}:refs/remotes/origin/{base}')
+        with alone(project):  # Two at once would lock each other out.
+            git(project, 'fetch', '-q', 'origin', f'+refs/heads/{base}:refs/remotes/origin/{base}')
     known = git(project, 'for-each-ref', '--format=%(refname)', f'refs/remotes/origin/{base}', f'refs/heads/{base}').split()
     if not known:
         raise Trouble(f'{project} has no branch {base}')

@@ -1,5 +1,5 @@
 """Where commands run: beside the program, or as the user that writes the code and runs the project's tests."""
-from contextlib import suppress
+from contextlib import nullcontext, suppress
 from dataclasses import dataclass
 import os
 from pathlib import Path
@@ -46,8 +46,8 @@ def below(*processes):
 class Place:
     """The project's own code runs only as the writer, who opens neither the records of a run nor the logins."""
 
-    def __init__(self, raw, user=None):
-        self.raw, self.user = Path(raw), user
+    def __init__(self, raw, user=None, line=None):
+        self.raw, self.user, self.line = Path(raw), user, line
 
     def command(self, command, cwd, minutes, env=()):
         """The time limit is inside, so it also ends what another user runs. Everybody on this machine can read env there."""
@@ -55,11 +55,13 @@ class Place:
         inner = ['timeout', '-k', '30', str(int(minutes * 60)), 'bash', '-lc', script]
         return ['sudo', '-n', '-H', '-u', self.user, '--', 'env', *env, *inner] if self.user else inner
 
-    def run(self, command, cwd, given='', minutes=60, name=None, check=False):
-        """Run a shell command. name keeps its output with the run; check makes a failure the program's trouble."""
+    def run(self, command, cwd, given='', minutes=60, name=None, check=False, heavy=False):
+        """Run a shell command. name keeps its output with the run; check makes a failure the program's trouble; heavy waits in
+        line for its turn at the machine."""
         try:
-            done = subprocess.run(self.command(command, cwd, minutes), input=given, text=True, capture_output=True,
-                                  errors='replace', timeout=minutes * 60 + 120)
+            with self.line.turn() if heavy and self.line else nullcontext():
+                done = subprocess.run(self.command(command, cwd, minutes), input=given, text=True, capture_output=True,
+                                      errors='replace', timeout=minutes * 60 + 120)
         except subprocess.TimeoutExpired:
             raise Trouble(f'no end after {minutes} minutes: {command[:120]}') from None
         if name:

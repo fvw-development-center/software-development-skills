@@ -61,3 +61,4 @@ Each record gives its status, the date, the context, the options with their trad
 - [ADR-055](ADR-055-a-small-program-and-a-deputy-of-the-owner-take-a-ticket-to-its-pull-request.md): A small program and a deputy of the owner take a ticket to its pull request
 - [ADR-056](ADR-056-the-program-comes-with-the-container-and-the-builder-is-another-user.md): The program comes with the container, and the builder is another user
 - [ADR-057](ADR-057-herdr-shows-the-work-and-a-relay-sends-it-to-langfuse.md): Herdr shows the work, and a relay sends it to Langfuse
+- [ADR-058](ADR-058-tickets-run-side-by-side-and-only-the-same-file-makes-one-wait.md): Tickets run side by side, and only the same file makes one wait

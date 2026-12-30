@@ -9,8 +9,9 @@ import subprocess
 import sys
 import time
 
+from .others import fate, unmerged
 from .panes import herdr, workspace, workspaces
-from .record import GOING, Record, Trouble
+from .record import GOING, MERGED, Record, Trouble
 from .settings import open_job
 
 
@@ -40,6 +41,10 @@ def go_on(folder, project, ticket):
 def start(home, project, tickets):
     # All of them first, so that a wrong name starts none.
     jobs = [open_job(home, project, ticket, claim=False) for ticket in tickets]
+    for job in jobs:
+        first = unmerged(home, job, {one.ticket for one in jobs}) if not (home.folder(job.project, job.ticket) / 'job.json').exists() else []
+        if first:
+            raise Trouble(f'{job.ticket} depends on {", ".join(first)}, not merged yet; start it after that. Nothing was started')
     ways = []
     for job in jobs:
         folder = home.folder(job.project, job.ticket)
@@ -82,7 +87,8 @@ def drop(folder, ticket):
     """Give a run up. Its records are set aside, and another start begins at the beginning, with the ticket as it is then."""
     if Record(folder).busy():
         raise Trouble(f'{ticket} goes on; stop it first')
-    branch = Record(folder).state['done'].get('pull-request') and json.loads((folder / 'job.json').read_text())['branch']
+    published = Record(folder).state.get('link') and not (folder / MERGED).exists()
+    branch = published and json.loads((folder / 'job.json').read_text())['branch']
     aside = folder.parent / 'given-up' / f'{folder.name}-{datetime.now():%Y%m%d-%H%M%S-%f}'
     aside.parent.mkdir(exist_ok=True)
     folder.rename(aside)
@@ -91,17 +97,24 @@ def drop(folder, ticket):
         'that cannot publish. What was allowed has to be allowed again.' if branch else ''))
 
 
-def wait(home, project, pause=2):
-    """Until a ticket of the project does not go on by itself any more. What was told once is not told again."""
-    path = home.state / Path(project).name / 'told.json'
+def wait(home, project, pause=2, look=60):
+    """Until a ticket of the project does not go on by itself any more, waits for another one, or is merged. What was told
+    once is not told again."""
+    path, looked, gone = home.state / Path(project).name / 'told.json', None, set()
     while True:
-        told, now, works = json.loads(path.read_text()) if path.exists() else {}, {}, False
+        told, now, more = json.loads(path.read_text()) if path.exists() else {}, {}, False
+        due = looked is None or time.monotonic() - looked > look
+        looked = time.monotonic() if due else looked
         for folder, about in home.runs():
             if about['project'] != str(project):
                 continue
+            if due and Record(folder).stands()[0] == 'finished' and folder not in gone:
+                with suppress(Trouble):  # GitHub may answer the next time.
+                    if fate(folder, project) == 'gone':
+                        gone.add(folder)
             record = Record(folder)
             (stands, question), lines = record.stands(), record.lines()
-            works = works or stands == 'works'
+            more = more or record.busy() or stands == 'finished' and bool(record.state.get('link')) and folder not in gone
             if stands != 'works':
                 now[about['ticket']] = {'stands': stands, 'question': question, 'last': (lines or [{}])[-1], 'run': str(folder),
                                         'lines': len(lines)}
@@ -112,7 +125,7 @@ def wait(home, project, pause=2):
             for ticket in news:
                 print(json.dumps({'ticket': ticket, **now[ticket]}, ensure_ascii=False))
             return
-        if not works:
+        if not more:
             print('No ticket goes on, and there is nothing new.')
             return
         time.sleep(pause)
