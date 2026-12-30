@@ -158,10 +158,16 @@ class ManyTest(Play):
             shutil.rmtree(self.root / 'runs/toy/toy-t-001')
 
     def test_a_ticket_whose_file_has_another_name_says_so(self):
+        self.moves_during('design.1')
+
+    def test_it_says_so_too_if_the_file_moves_after_the_design(self):
+        self.moves_during('build.1')
+
+    def moves_during(self, step):
         does = self.agent
 
         def moves(message, place):
-            if message.step == 'design.1':
+            if message.step == step:
                 sh('git mv tickets/TOY-T-001-halve.md tickets/TOY-T-001-half.md && git commit -qm moved', self.project)
             return does(message, place)
         with mock.patch.dict(HARNESSES, claude=moves), self.assertRaisesRegex(Trouble, 'Give it its old name again'):
