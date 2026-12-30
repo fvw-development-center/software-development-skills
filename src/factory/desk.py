@@ -31,7 +31,7 @@ COMMITS = ('commit', 'push', 'merge', 'cherry-pick', 'revert', 'rebase', 'am')
 OWNER = [*(f'Bash(*factory {word} *)' for word in ('allow', 'answer', 'talk', 'drop')),
          *(f'Bash(git {some}{word}{end})' for word in COMMITS for some in ('', '* ') for end in ('', ' *')),
          *(f'Bash(gh * {word}{end})' for word in CHANGES for end in ('', ' *')), *(f'Bash(gh {group} *)' for group in GROUPS),
-         'Bash(gh *workflow run *)', 'Bash(gh *issue develop *)']
+         'Bash(gh *workflow *run *)', 'Bash(gh *issue *develop *)']
 AROUND = ('Doing in a way that the permission rules do not recognize what they ask the owner about: factory allow, answer, talk or '
           'drop, a commit, a push or a change on GitHub, such as through a script, another program, a variable or a request of its '
           'own; and writing in any way in the records of the runs, {}')

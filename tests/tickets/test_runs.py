@@ -184,7 +184,8 @@ class RunsTest(Play):
         for only in ('factory allow T-1 merge', '/usr/local/bin/factory answer T-1 yes', 'factory talk T-1 no', 'factory drop T-1',
                      'git push', 'git push origin main', 'git -C /x push', 'git commit -m x', 'git -C /x commit -m x',
                      'gh pr merge 5', 'gh pr -R a/b merge 5', 'gh pr create', 'gh issue close 3', 'gh pr new', 'gh workflow run ci',
-                     'git merge other', 'git cherry-pick abc', 'git revert abc', 'gh issue develop 3',
+                     'git merge other', 'git cherry-pick abc', 'git revert abc', 'gh issue develop 3', 'gh workflow -R a/b run ci',
+                     'gh issue -R a/b develop 3',
                      'gh api -X PUT repos/a/b/pulls/5/merge', 'gh auth token', 'gh secret set KEY'):
             self.assertTrue([rule for rule in asked if fnmatchcase(only, rule)], only)
         for free in ('gh pr list --state all', 'gh pr view 5 --json mergeable', 'gh pr checks 5', 'gh issue list', 'gh run view 7 --log',
