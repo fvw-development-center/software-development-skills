@@ -104,6 +104,7 @@ class Play(unittest.TestCase):
         step = message.step
         self.calls.append(step)
         self.told[step] = message.text
+        self.assertTrue(Path(message.cwd).is_dir(), f'{step} has no folder to work in')
         if step in self.does:
             done = subprocess.run(['bash', '-ec', self.does[step]], cwd=message.cwd, text=True, capture_output=True)
             if done.returncode:

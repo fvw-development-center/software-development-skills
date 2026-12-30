@@ -176,6 +176,32 @@ class LandingTest(Play):
         self.assertEqual(self.merges()[0][-1], ticket.checks.head())
         self.assertEqual(len(self.opened), 2)
         self.assertEqual(self.calls[-1], 'after-2-report')
+        self.assertFalse(ticket.reading.folder.exists())
+
+    def test_whoever_decides_about_failed_checks_sees_the_files_of_that_commit(self):
+        self.allow('pull_request')
+        self.play()  # It ended, and what the readers saw was cleared away.
+        self.checks = red()
+        self.way('after-1', 'again', 'the port was taken')
+        self.does['after-1-orchestrator'] = 'grep -q "def half" src/half.py && test -f CHANGE.patch && touch ../seen'
+        self.then = [self.shows(GREEN)]
+        ticket = self.lands()
+        self.assertTrue((ticket.reading.folder.parent / 'seen').exists())
+        self.assertEqual(ticket.record.stands()[0], 'merged')
+
+    def test_whoever_is_asked_while_a_new_text_is_taken_in_sees_that_text(self):
+        self.play()
+        note = self.project / 'tickets/TOY-T-001-halve.md'
+        note.write_text(note.read_text().replace('Scenario:', 'It also halves zero.\n\nScenario:', 1))
+        with self.assertRaisesRegex(Waiting, 'has changed'):
+            self.play()
+        self.answer('yes')
+        self.says['after-1.1'] = 'STOPPED: puzzled'
+        self.way('after-1.1-stopped', 'continue', 'zero stays zero')
+        self.does['after-1.1-stopped-orchestrator'] = 'grep -q "halves zero" tickets/TOY-T-001-halve.md'
+        self.play()
+        self.assertNotIn('after-1.1-stopped-orchestrator-again', self.calls)
+        self.assertIn('zero stays zero', self.told['after-1.2'])
 
     def test_a_correction_that_was_cut_off_goes_on_before_the_main_branch_is_looked_at(self):
         self.checks = red()

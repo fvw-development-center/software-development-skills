@@ -112,12 +112,15 @@ class Ticket:
         if not state.get('head'):
             state['head'] = self.build()
             self.record.save()
+        else:
+            self.reading.show(self.checks.head())  # Whoever is asked something from here on may look at the files.
         head = self.landing.on_top(state['head'])
         self.record.once('finished', lambda: self.record.log('FINISHED', head=head) or head)
         self.orchestrator.report()
         self.publish(head)
         self.landing.merge(head)
         self.orchestrator.report()  # Another one, if somebody had to read the ticket again.
+        shutil.rmtree(self.reading.folder, ignore_errors=True)
 
     def quick(self, head, step):
         return self.checks.build(head, step, thorough=False) if head != self.record.state['designed'] else NOTHING
@@ -183,6 +186,7 @@ class Ticket:
             if not commit:
                 return head
             told = self.branch.join(name, commit)
+            self.reading.show(self.checks.head())
             text = self.prompts.fill('design-again.md', WHO=', '.join(waited) or 'another ticket', TOLD=told)
             self.authors.write(name, 'architect', text)
             before, head = head, self.authors.settled(name, 'architect', self.designs)
@@ -285,7 +289,6 @@ class Ticket:
         self.record.log(said, head=head, link=state.get('link'),
                         issues_not_filed=sum(f'issue-{f["id"]}' not in state['done'] for f in later))
         self.place.run(f'rm -rf {self.job.work}/tmp', '/')
-        shutil.rmtree(self.reading.folder, ignore_errors=True)
 
     def status(self):
         state, lines, kinds = self.record.state, self.record.lines(), {}

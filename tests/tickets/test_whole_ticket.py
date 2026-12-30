@@ -195,6 +195,7 @@ class HelpTest(Play):
         self.way('time-1', 'yes')
         ticket = self.ticket()
         ticket.record.state['minutes'] = 1.2
+        ticket.reading.folder.mkdir(parents=True)
         ticket.orchestrator.in_time()
         self.assertEqual(len(ticket.record.state['decided']), 1)
         ticket.record.state['minutes'] = 2.2

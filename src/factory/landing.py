@@ -53,6 +53,7 @@ class Landing:
         t = self.ticket
         own = self.record.once(f'{name}-own', lambda: t.checks.own_change(head))
         told = t.branch.join(name, commit)
+        t.reading.show(t.checks.head())  # If the builder does not know how to go on, somebody has to look at them.
         if told:
             t.authors.write(name, 'builder', t.prompts.fill('join.md', TOLD=told))
         joined = t.authors.settled(name, 'builder', t.thorough)
@@ -206,6 +207,7 @@ class Landing:
         t = self.ticket
         told = self.record.once(f'{name}-log', lambda: self._logs(failed) + (
             '\n\nThis was decided about before, and nothing has run again since.' if failed.keys() <= self._seen(head) else ''))
+        t.reading.show(head)
         times = sum('github' in what for key, what in self.record.state['done'].items() if re.fullmatch(r'after-\d+', key))
         way, words = t.orchestrator.ask(
             name, f'The checks on GitHub fail for {self.job.ticket}, although the project\'s full check passes here:\n\n{told}\n\n'
