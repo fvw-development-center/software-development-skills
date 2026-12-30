@@ -200,6 +200,27 @@ class LandingTest(Play):
         self.assertEqual(self.play().record.stands()[0], 'finished')
         self.assertEqual(self.merges(), [])
 
+    def test_a_gap_in_the_tests_that_was_put_off_does_not_stop_a_merge(self):
+        for proof in (self.mutant(), {'kind': 'quote', 'path': 'docs/architecture/proof.md', 'content': 'Halve a number'}):
+            step = 'code-review-1' if proof['kind'] == 'mutant' else 'design-review-1'
+            self.finds(f'{step}-a', self.finding(proof=proof))
+            self.decides(f'{step}-checker', (f'{step}-a-F1', 'later', 'rare'))
+            with self.subTest(proof['kind']):
+                ticket = self.lands()
+                self.assertEqual([f.get('holds') for f in ticket.record.put_off()], [True])
+                self.assertEqual(ticket.record.stands()[0], 'merged')
+            self.again()
+            self.says.clear()
+
+    def test_a_test_that_shows_what_was_only_a_remark_before_stops_the_merge(self):
+        self.finds('design-review-1-a', self.finding(proof={'kind': 'quote', 'path': 'docs/architecture/proof.md', 'content': 'Halve a number'}))
+        self.decides('design-review-1-checker', ('design-review-1-a-F1', 'later', 'rare'))
+        self.finds('code-review-1-a', self.finding(title='It goes wrong', proof=self.a_test()))
+        self.decides('code-review-1-checker', ('code-review-1-a-F1', 'same', 'one cause', {'same_as': 'design-review-1-a-F1'}))
+        with self.assertRaisesRegex(Waiting, 'put off: It goes wrong'):
+            self.lands()
+        self.assertEqual(self.merges(), [])
+
     def test_checks_that_never_start_are_a_question_and_a_silent_github_is_waited_for(self):
         self.workflow()
         self.checks = NONE

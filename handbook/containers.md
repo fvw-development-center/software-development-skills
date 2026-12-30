@@ -72,7 +72,7 @@ The project describes itself in a [`factory.json`](factory-json.md). The factory
 
 It merges only the version that was read and checked, on the newest main branch, when all checks on GitHub have ended and are green. If they fail, it has the cause corrected or asks you. It also asks you first if:
 
-- a scenario is not met or a proven fault was put off;
+- a scenario is not met, or a test shows a fault of the product that was put off;
 - the project has workflows, but GitHub starts none of them within ten minutes.
 
 If you say no, or close the pull request, the factory does not merge it later. To change your mind, allow `merge` again or open the pull request again. If your repository demands a person's review, you merge.

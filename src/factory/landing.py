@@ -8,7 +8,9 @@ import json
 import re
 import time
 
+from .checker import final
 from .others import fate
+from .proofs import kind_of
 from .publish import run
 from .record import Trouble, alone
 
@@ -84,9 +86,12 @@ class Landing:
 
     def _wanted(self):
         """Whoever allowed the merge did not know yet what a last reader or a proof would say. A yes is for these faults
-        and this text of the ticket only."""
+        and this text of the ticket only. A bug that the tests would miss, or a remark on a document, is no fault of the
+        product, so the pull request only lists those. A test counts too if its finding is called the same as one of them."""
+        known = {f['id']: f for f in self.record.findings}
         faults = [f'Not met, says the last reader: {name}' for name in self.record.unmet()] + [
-            f'Proven, and put off: {f["title"]} ({f.get("reason")})' for f in self.record.put_off() if f.get('blocks') and f.get('holds')]
+            f'Shown by a test, and put off: {f["title"]} ({str(f.get("reason"))[:300]})' for f in known.values()
+            if f.get('holds') and kind_of(f) == 'test' and final(f, known) == 'later']
         told, exactly = '\n- '.join(faults), json.dumps([
             faults, [f['id'] for f in self.record.put_off()], self.ticket.checks.wording(self.job.start).split()])
         return not faults or self._consent(
