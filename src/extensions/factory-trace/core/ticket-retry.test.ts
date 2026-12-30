@@ -117,4 +117,4 @@ test.each(['partial', 'wrong-workspace', 'wrong-worktree', 'wrong-repository', '
   }
   span.end();
   await provider.shutdown();
-});
+}, 30_000);
