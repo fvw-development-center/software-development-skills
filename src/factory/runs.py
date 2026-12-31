@@ -59,11 +59,11 @@ def start(home, project, tickets):
     # All of them first, so that a wrong name starts none.
     jobs = [renewed(home, open_job(home, project, ticket, claim=False)) for ticket in tickets]
     for job in jobs:
-        first, never = ([], []) if begun(home, job) else unmerged(home, job, {one.ticket for one in jobs})
+        first, without = ([], []) if begun(home, job) else unmerged(home, job, {one.ticket for one in jobs})
         if first:
             raise Trouble(f'{job.ticket} depends on {", ".join(first)}, not merged yet; start it after that. Nothing was started')
-        if never:
-            print(f'{job.ticket} depends on {", ".join(never)}, which never ran here. It starts as if that were on the main branch; '
+        if without:
+            print(f'{job.ticket} depends on {", ".join(without)}, which has no run here. It starts as if that were on the main branch; '
                   f'if it is not, use factory stop {job.ticket}')
     ways = []
     for job in jobs:

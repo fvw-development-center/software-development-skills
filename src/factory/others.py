@@ -34,12 +34,13 @@ def named(job):
 
 
 def unmerged(home, job, together):
-    """Of the tickets that this one depends on, those that have to be merged first and those that never ran here. The first are
-    those with a run that is not merged, and those that are to start together with it."""
+    """Of the tickets that this one depends on, those that have to be merged first and those without a run here. The first are
+    those that were started and are not merged, and those that are to start together with it."""
     folders = {one: home.folder(job.project, one) for one in named(job)}
     ran = {one for one, folder in folders.items() if (folder / 'project').exists() and Record(folder).started()}
     first = {one for one in folders if one in together or one in ran and fate(folders[one], job.project) != 'merged'}
-    return sorted(first), sorted(folders.keys() - ran - first)
+    key = job.ticket.split('-')[0]  # A dependency can also name a decision record, for example.
+    return sorted(first), sorted(one for one in folders.keys() - ran - first if one.split('-')[0] == key)
 
 
 class Others:

@@ -132,7 +132,7 @@ class Record:
 
     def started(self):
         """Whether the ticket was ever meant to go on. `factory ready` and `factory allow` leave records too, but no work."""
-        return bool(self.state.get('traced') or (self.folder / GOING).exists() or self.begun())
+        return 'ended' in self.state or self.begun()
 
     def begun(self):
         """Whether an agent has done something. Until then the ticket can still start from a newer commit."""

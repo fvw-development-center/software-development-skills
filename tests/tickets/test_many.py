@@ -47,7 +47,7 @@ class ManyTest(Play):
         folder = self.root / 'runs/toy' / name.lower()
         record = Record(folder)
         (folder / 'project').write_text(str(self.project))
-        record.state.update({'traced': True, 'claim': {'at': at, 'files': list(files), 'builds': builds}, **state})
+        record.state.update({'ended': False, 'claim': {'at': at, 'files': list(files), 'builds': builds}, **state})
         record.save()
         return folder
 
@@ -340,7 +340,7 @@ class ManyTest(Play):
         self.assertEqual(Record(folder).stands()[0], 'merged')
 
     def test_a_finished_ticket_that_was_only_checked_here_holds_nobody_up(self):
-        (self.project / 'tickets/TOY-T-002-double.md').write_text(NOTE.replace('T-001', 'T-002') + '- Dependencies: TOY-T-001\n')
+        (self.project / 'tickets/TOY-T-002-double.md').write_text(NOTE.replace('T-001', 'T-002') + '- Dependencies: TOY-T-001, as ADR-002 says\n')
         self.commit()
         folder, went = self.root / 'runs/toy/toy-t-001', []
         with mock.patch('factory.ticket.Ticket.ready', lambda one: one.job.save(folder / 'job.json') or True):
@@ -352,8 +352,10 @@ class ManyTest(Play):
         self.assertIn('nothing new', self.print.call_args.args[0])
         with mock.patch.object(runs, 'go_on', lambda *run: went.append(run[2]) or True):
             self.assertEqual(main(['start', 'toy-t-002'], self.project), 0)
-            self.assertIn('depends on TOY-T-001, which never ran here', self.print.call_args.args[0])
-            (folder / GOING).write_text('1')  # It was started, and cut off before an agent did anything.
+            self.assertIn('depends on TOY-T-001, which has no run here', self.print.call_args.args[0])
+            with mock.patch('factory.ticket.Panes.begin', side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+                main(['run', 'toy-t-001'], self.project)  # Started, and cut off before an agent did anything.
+            self.assertFalse((folder / GOING).exists())
             self.assertEqual(main(['start', 'toy-t-002'], self.project), 1)
         self.assertEqual(went, ['TOY-T-002'])
 

@@ -81,7 +81,7 @@ If you say no, or close the pull request, the factory does not merge it later. T
 
 **Many tickets can run at the same time.** Name them all to your orchestrator, or start them with one `factory start`. There is no fixed number.
 
-- A ticket that depends on an unfinished one starts after that is merged. Say so in its note, in a line such as `Dependencies: SHOP-T-001`, before it starts. A run that has begun does not look at it again. If the factory never worked on the ticket that it depends on, it takes that one for finished and says so.
+- A ticket that depends on an unfinished one starts after that is merged. Say so in its note, in a line such as `Dependencies: SHOP-T-001`, before it starts. A run that has begun does not look at it again. If the ticket that it depends on has no run in this factory, or its run was given up, the factory takes it for finished and says so.
 - If the designs of two tickets change the same file, the later one waits before it builds, until the other is merged. `factory list` and its workspace say `waits for SHOP-T-001`. **The merge of the other one lets it go on,** yours or the factory's. Then its design is checked again with the new code.
 - After a merge, start the finished tickets whose pull requests are still open once more, or let your orchestrator do it. They take in the change, repeat their checks and update the pull request. Those that the factory may merge do it by themselves.
 - Full test suites and planted bugs of all tickets wait in one line. One runs for every 4 processors and 4 GB that the container has, so give a factory for many tickets more of both.
