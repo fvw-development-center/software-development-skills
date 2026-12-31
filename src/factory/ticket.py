@@ -82,6 +82,7 @@ class Ticket:
         state = self.record.state
         self.record.over()
         state.update(ended=False, waits=[])
+        self.record.save()  # From here on the ticket counts as started, also if it is cut off and stopped.
         (self.record.folder / GOING).write_text(str(os.getpid()))
         self.panes.begin(self.record.folder / 'progress.txt')
         if not state.get('traced'):

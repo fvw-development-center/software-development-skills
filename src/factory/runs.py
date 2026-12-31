@@ -59,9 +59,12 @@ def start(home, project, tickets):
     # All of them first, so that a wrong name starts none.
     jobs = [renewed(home, open_job(home, project, ticket, claim=False)) for ticket in tickets]
     for job in jobs:
-        first = [] if begun(home, job) else unmerged(home, job, {one.ticket for one in jobs})
+        first, without = ([], []) if begun(home, job) else unmerged(home, job, {one.ticket for one in jobs})
         if first:
             raise Trouble(f'{job.ticket} depends on {", ".join(first)}, not merged yet; start it after that. Nothing was started')
+        if without:
+            print(f'{job.ticket} depends on {", ".join(without)}, which has no run here. It starts as if that were on the main branch; '
+                  f'if it is not, use factory stop {job.ticket}')
     ways = []
     for job in jobs:
         folder = home.folder(job.project, job.ticket)
@@ -132,7 +135,7 @@ def wait(home, project, pause=2, look=60):
             record = Record(folder)
             (stands, question), lines = record.stands(), record.lines()
             more = more or record.busy() or stands == 'finished' and bool(record.state.get('link')) and folder not in gone
-            if stands != 'works':
+            if stands not in ('works', 'not started'):
                 now[about['ticket']] = {'stands': stands, 'question': question, 'last': (lines or [{}])[-1], 'run': str(folder),
                                         'lines': len(lines)}
         # Another run of the ticket, after one was given up, has a folder of the same name.

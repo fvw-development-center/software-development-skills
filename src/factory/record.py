@@ -126,7 +126,13 @@ class Record:
             return 'waits for you', self.state['waiting']['question']
         if any(ends(given['answer']) for given in self.owner['answers'].values()):
             return 'stopped', None
+        if not self.started():
+            return 'not started', None
         return ('finished' if self.state.get('ended') else 'stands still'), None
+
+    def started(self):
+        """Whether the ticket was ever meant to go on. `factory ready` and `factory allow` leave records too, but no work."""
+        return 'ended' in self.state or (self.folder / GOING).exists() or self.begun()
 
     def begun(self):
         """Whether an agent has done something. Until then the ticket can still start from a newer commit."""
