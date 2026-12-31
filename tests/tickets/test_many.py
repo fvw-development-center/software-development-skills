@@ -353,8 +353,14 @@ class ManyTest(Play):
         with mock.patch.object(runs, 'go_on', lambda *run: went.append(run[2]) or True):
             self.assertEqual(main(['start', 'toy-t-002'], self.project), 0)
             self.assertIn('depends on TOY-T-001, which has no run here', self.print.call_args.args[0])
-            with mock.patch('factory.ticket.Panes.begin', side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            kept = []
+
+            def cut_off(*_):
+                kept.append(json.loads((folder / 'state.json').read_text()))
+                raise KeyboardInterrupt
+            with mock.patch('factory.ticket.Panes.begin', cut_off), self.assertRaises(KeyboardInterrupt):
                 main(['run', 'toy-t-001'], self.project)  # Started, and cut off before an agent did anything.
+            self.assertIn('ended', kept[0])  # It was on disk already, for a program that ends without a word.
             self.assertFalse((folder / GOING).exists())
             self.assertEqual(main(['start', 'toy-t-002'], self.project), 1)
         self.assertEqual(went, ['TOY-T-002'])
