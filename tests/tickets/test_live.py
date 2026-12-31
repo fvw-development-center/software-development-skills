@@ -44,6 +44,8 @@ def answer(text, number):
             file.write(json.dumps({'type': 'assistant', 'timestamp': datetime.datetime.now(datetime.timezone.utc).isoformat(), 'message': {
                 'id': f'{os.getpid()}-{number}', 'content': [{'type': 'text', 'text': part}],
                 'usage': {'input_tokens': 1, 'cache_creation_input_tokens': 2, 'cache_read_input_tokens': 30, 'output_tokens': 4}}}) + '\\n')
+    with kept.open('ab') as file:
+        file.write(b'{"half a letter \\xc3')  # Claude Code writes on while the program reads.
     hook('Stop', last_assistant_message=text)
 if 'QUESTION' not in given:
     hook('UserPromptSubmit', prompt=given)

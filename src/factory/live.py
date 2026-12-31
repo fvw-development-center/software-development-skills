@@ -75,9 +75,10 @@ class Room:
                 self.lines = [line for line in whole.split(b'\n') if line.strip()]
                 if not self.lines:
                     return None
-            self.begun, event = True, None
+            event = None
             with suppress(ValueError, LookupError, TypeError, AttributeError):  # Something else that was written there.
                 event = self.harness.event(json.loads(self.lines.pop(0)), self)
+                self.begun = True
             if event:
                 self.busy, self.last = event['kind'] == 'told', time.monotonic()
                 return event
@@ -203,18 +204,23 @@ class Live:
         with self.lock:
             self.staying[room.message.session] = room
             self.panes.done(room.tab, room.name)
-            for session, earlier in [*self.staying.items()][:-KEEPS]:
-                if not earlier.busy:
-                    del self.staying[session]
-                    self._close(earlier)
+            self._leave_few()
             if not self.watcher:
                 self.watcher = threading.Thread(target=self._watch, daemon=True)
                 self.watcher.start()
+
+    def _leave_few(self):
+        for session, room in [*self.staying.items()][:-KEEPS]:
+            self._look(room)
+            if not room.busy:  # One that the owner talks with stays until it has answered.
+                del self.staying[session]
+                self._close(room)
 
     def _watch(self):
         while not self.closed:
             time.sleep(LOOK)
             with self.lock:
+                self._leave_few()
                 for session, room in [*self.staying.items()]:
                     self._look(room)
                     if not room.there() or time.monotonic() - room.last > (room.message.minutes * 60 if room.busy else STAYS):

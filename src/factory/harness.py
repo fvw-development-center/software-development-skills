@@ -201,7 +201,10 @@ class LiveClaude:
                 return {'kind': 'told', 'text': line.get('prompt') or ''}
             room.counted.add('asked')  # The message of the program.
             return None
-        return {'kind': 'ended', 'text': text, 'stopped': kind == 'Interrupt', 'used': cls.used(line, text, room),
+        used = {}
+        with suppress(OSError, LookupError, TypeError, AttributeError):  # A count that fails must not cost the answer.
+            used = cls.used(line, text, room)
+        return {'kind': 'ended', 'text': text, 'stopped': kind == 'Interrupt', 'used': used,
                 'fault': f'{line.get("error")}: {text}' if kind == 'StopFailure' else ''}
 
     @staticmethod
@@ -211,7 +214,7 @@ class LiveClaude:
         found = {}
         for _ in range(10):
             kept = Path(line.get('transcript_path') or '/none')
-            for one in kept.read_text().splitlines() if kept.is_file() else ():
+            for one in kept.read_text(errors='replace').splitlines() if kept.is_file() else ():
                 with suppress(ValueError, KeyError, TypeError):
                     entry = json.loads(one)
                     if entry['type'] == 'assistant' and datetime.fromisoformat(entry['timestamp']).timestamp() >= room.began:
