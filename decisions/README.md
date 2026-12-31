@@ -64,3 +64,4 @@ Each record gives its status, the date, the context, the options with their trad
 - [ADR-058](ADR-058-tickets-run-side-by-side-and-only-the-same-file-makes-one-wait.md): Tickets run side by side, and only the same file makes one wait
 - [ADR-059](ADR-059-the-owner-allows-each-thing-and-only-the-checked-commit-is-merged.md): The owner allows each thing, and only the checked commit is merged
 - [ADR-060](ADR-060-the-intake-is-a-conversation-with-the-orchestrator-by-the-project-s-own-rules.md): The intake is a conversation with the orchestrator, by the project's own rules
+- [ADR-061](ADR-061-the-owner-can-talk-to-every-agent-in-its-own-tab.md): The owner can talk to every agent in its own tab, and the agent itself says when it is done

@@ -36,6 +36,20 @@ def destination(path):
         return None
 
 
+def placed(body, trace=None, above=None):
+    """What an agent reports, below its part of the trace. Claude Code in a pane does not take TRACEPARENT, so its part is in the
+    address that it sends to."""
+    if not trace:
+        return body
+    try:
+        sent = json.loads(body)
+        for span in [span for one in sent['resourceSpans'] for scope in one['scopeSpans'] for span in scope['spans']]:
+            span.update(traceId=trace, parentSpanId=span.get('parentSpanId') or above)
+        return json.dumps(sent).encode()
+    except (KeyError, TypeError, ValueError):
+        return body
+
+
 class Relay:
     """Takes what the agents send, answers them at once, and passes it on with the key."""
 
@@ -56,8 +70,8 @@ class Relay:
                 body = self._chunks() if self.headers.get('Transfer-Encoding', '').lower() == 'chunked' else \
                     self.rfile.read(int(self.headers.get('Content-Length') or 0))
                 kept = {name: self.headers[name] for name in ('Content-Type', 'Content-Encoding') if self.headers[name]}
-                if self.path == '/v1/traces':
-                    relay.take(body, kept)
+                if self.path.startswith('/v1/traces'):
+                    relay.take(placed(body, *self.path.split('/')[3:]), kept)
                 self.send_response(200)
                 self.send_header('Content-Type', self.headers.get('Content-Type') or 'application/json')
                 self.send_header('Content-Length', '0')
@@ -155,6 +169,9 @@ class Telemetry:
         part = Part(f'{step}: {seat}', self.env(spec['harness'], about), os.urandom(8).hex(), time.time_ns(), about)
         if part.env:
             part.env['TRACEPARENT'] = f'00-{trace}-{part.id}-01'
+            if spec['harness'] == 'claude':
+                part.env['OTEL_EXPORTER_OTLP_TRACES_PROTOCOL'] = 'http/json'
+                part.env['OTEL_EXPORTER_OTLP_TRACES_ENDPOINT'] += f'/{trace}/{part.id}'
         return part
 
     def end(self, trace, part, given, said):

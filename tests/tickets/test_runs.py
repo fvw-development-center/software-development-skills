@@ -1,4 +1,4 @@
-"""Tickets that go on by themselves, their panes in Herdr, and the orchestrator that the owner talks to (ADR-057)."""
+"""Tickets that go on by themselves, their workspaces in Herdr, and the orchestrator that the owner talks to (ADR-057)."""
 from contextlib import suppress
 from fnmatch import fnmatchcase
 import json
@@ -11,86 +11,76 @@ import unittest
 
 from factory import desk, runs
 from factory.__main__ import main
+from factory.harness import LIVE, Said
 from factory.place import Place, below, working
 from factory.record import GOING, Trouble, Waiting
 from factory.settings import SEATS, Home
+from support.herdr import Herdr
 from support.ticket_play import Play
 
-HERDR = f'''#!{sys.executable}
-import json, pathlib, sys
-path = pathlib.Path(__file__).with_name('herdr.json')
-state = json.loads(path.read_text()) if path.exists() else dict(spaces={{}}, panes={{}}, said=[], made=0)
-args = sys.argv[1:]
-state['said'].append(args)
-result = {{}}
-def pane(space):
-    state['made'] += 1
-    state['panes'][f"{{space}}:p{{state['made']}}"] = dict(runs='', name='')
-    return f"{{space}}:p{{state['made']}}"
-if args[:2] == ['workspace', 'create']:
-    space = f"w{{state['made']}}"
-    state['spaces'][space] = args[args.index('--label') + 1]
-    result = dict(workspace=dict(workspace_id=space), root_pane=dict(pane_id=pane(space)))
-elif args[:2] == ['workspace', 'list']:
-    result = dict(workspaces=[dict(workspace_id=one, label=label) for one, label in state['spaces'].items()])
-elif args[:2] == ['workspace', 'rename']:
-    state['spaces'][args[2]] = args[3]
-elif args[:2] == ['workspace', 'close']:
-    del state['spaces'][args[2]]
-elif args[:2] == ['pane', 'split']:
-    assert args[3:5] in (['--direction', 'right'], ['--direction', 'down']) and args[2] in state['panes']
-    result = dict(pane=dict(pane_id=pane(args[2].split(':')[0])))
-elif args[:2] == ['pane', 'close']:
-    del state['panes'][args[2]]
-else:
-    state['panes'][args[2]][dict(run='runs', rename='name')[args[1]]] = args[3]
-path.write_text(json.dumps(state))
-print(json.dumps(dict(result=result)))
-'''
+
+class InATab:
+    """Claude Code in a tab. What the agent of the play does is done when its tab opens, and the tab only reports it."""
+
+    def __init__(self, agent):
+        self.agent = agent
+
+    def command(self, message, folder, place):
+        said = self.agent(message, place)
+        (folder / 'said').write_text(json.dumps(
+            {'kind': 'ended', 'text': said.text, 'fault': said.err, 'stopped': False, 'used': said.used}) + '\n')
+        return f'cat {folder}/said >> {folder}/signals; exec sleep 300'
+
+    known = staticmethod(lambda *_: False)
+    login = staticmethod(lambda: '')
+    event = staticmethod(lambda line, _: line)
 
 
 class RunsTest(Play):
     def setUp(self):
         super().setUp()
-        folder = self.root / 'bin'
-        folder.mkdir()
-        (folder / 'herdr').write_text(HERDR)
-        (folder / 'herdr').chmod(0o755)
-        patch = mock.patch.dict(os.environ, {'PATH': f'{folder}:{os.environ["PATH"]}', 'SOFTWARE_FACTORY_PANES': 'yes'})
+        self.herdr = Herdr(self, self.root / 'bin')
+        patch = mock.patch.dict(LIVE, claude=InATab(self.agent))
         patch.start()
         self.addCleanup(patch.stop)
         self.addCleanup(lambda: self.end())  # Before the stand-in for Herdr goes.
 
-    def herdr(self):
-        return json.loads((self.root / 'bin/herdr.json').read_text())
-
     def said(self):
         return [call.args[0] for call in self.print.call_args_list if call.args]
 
-    def test_a_ticket_has_a_workspace_with_its_progress_and_a_pane_for_each_agent_at_work(self):
+    def test_a_ticket_has_a_workspace_with_its_progress_and_a_tab_for_each_agent(self):
         self.says['design.1'] = 'STOPPED: which way?'
         self.way('design.1-stopped', 'ask_owner', 'Up or down?')
         with self.assertRaises(Waiting):
             self.play()
-        self.assertEqual(list(self.herdr()['spaces'].values()), ['TOY-T-001: waits for you'])
+        self.assertEqual(list(self.herdr.state()['spaces'].values()), ['TOY-T-001: waits for you'])
         self.answer('down')
         ticket = self.play()
-        herdr = self.herdr()
+        herdr = self.herdr.state()
         self.assertEqual(list(herdr['spaces'].values()), ['TOY-T-001: finished'])
-        first = [pane for pane, about in herdr['panes'].items() if 'progress.txt' in about['runs']]
-        self.assertEqual(list(herdr['panes']), first)  # Every agent's pane went with it.
-        names = [said[3] for said in herdr['said'] if said[:2] == ['pane', 'rename']]
+        self.assertEqual(['progress.txt' in pane['runs'] for pane in herdr['panes'].values()], [True])  # Every agent's tab went with it.
+        names = [said[said.index('--label') + 1] for said in herdr['said'] if said[:2] == ['tab', 'create']]
         self.assertEqual(sorted(names), sorted(line.split('  ')[-1].removesuffix(' starts') for line in
                                                (ticket.record.folder / 'progress.txt').read_text().splitlines() if line.endswith(' starts')))
-        self.assertIn('build.1: builder, builder', (ticket.raw / 'live/build.1-builder.txt').read_text())
         progress = (ticket.record.folder / 'progress.txt').read_text()
         self.assertIn('WAITING FOR THE OWNER\n                  question Up or down?', progress)
+
+    def test_an_object_in_a_talk_with_the_owner_is_not_the_answer_to_the_task(self):
+        agents, taken = self.ticket().agents, []
+
+        def turn(name, message, place, enough, alone):
+            taken.extend(enough(text) for text in ('It reads {"port": 80} there.', 'Here it is: {"a": 1}', '{"port": 80}', 'No.'))
+            return Said(0, '{"a": 1}', '', {})
+        with mock.patch.object(agents.live, 'turn', turn):
+            agents.ask('review', 'red', 'red', 'Read it.', lambda answer: None if 'a' in answer else 'a is missing')
+        self.assertEqual(taken, [False, True, True, False])  # The third is asked for again at once.
 
     def test_a_herdr_that_does_not_answer_changes_nothing(self):
         (self.root / 'bin/herdr').write_text('#!/bin/sh\nexit 1\n')
         ticket = self.play()
         self.assertEqual(ticket.record.stands()[0], 'finished')
         self.assertIn('Herdr does not show this ticket', (ticket.record.folder / 'progress.txt').read_text())
+        self.assertIn('build.1: builder, builder', (ticket.raw / 'live/build.1-builder.txt').read_text())
 
     def test_a_ticket_goes_on_by_itself_and_what_became_of_it_is_told_once(self):
         self.settings['commands']['full'] = 'false'
@@ -167,9 +157,9 @@ class RunsTest(Play):
             (folder / GOING).touch()
             runs.up(Home.here(), self.root)
         self.assertEqual(went, [(folder, str(self.project), 'TOY-T-001')])
-        spaces = self.herdr()['spaces']
+        spaces = self.herdr.state()['spaces']
         self.assertEqual(list(spaces.values()).count('toy: orchestrator'), 1)
-        self.assertIn('factory desk', [pane['runs'] for pane in self.herdr()['panes'].values()])
+        self.assertIn('factory desk', [pane['runs'] for pane in self.herdr.state()['panes'].values()])
         (self.root / 'bin/herdr').write_text('#!/bin/sh\nexit 1\n')
         went.clear()
         with mock.patch.object(runs, 'go_on', lambda *run: went.append(run)), self.assertRaisesRegex(Trouble, 'no workspace'):

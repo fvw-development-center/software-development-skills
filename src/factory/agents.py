@@ -1,9 +1,11 @@
 """Agents and their conversations: one message to a seat, its answer checked by the program, and what it cost."""
+from dataclasses import replace
 import re
 import time
 import uuid
 
 from .harness import HARNESSES, Message, Said, parsed
+from .live import Live
 from .record import Trouble
 
 INTERRUPTED = ('You were interrupted while you worked on this. Look at git status and git log for what is already there, '
@@ -11,11 +13,17 @@ INTERRUPTED = ('You were interrupted while you worked on this. Look at git statu
 ORCHESTRATOR = 'orchestrator'
 
 
+def ended(text):
+    """How an agent that writes ended its turn: READY, STOPPED, or nothing of the two."""
+    last = ([line for line in text.splitlines() if line.strip()] or [''])[-1]
+    return 'READY' if re.fullmatch(r'\W*READY\W*', last) else 'STOPPED' if re.search(r'^\W*STOPPED\b', text, re.M) else None
+
+
 class Agents:
     """writer is the place of the agents that write, own that of the ones that only read; reading is what those see."""
 
     def __init__(self, record, job, writer, own, reading, panes, telemetry):
-        self.record, self.job, self.reading, self.panes, self.telemetry = record, job, reading, panes, telemetry
+        self.record, self.job, self.reading, self.live, self.telemetry = record, job, reading, Live(record, panes), telemetry
         self.writer, self.own = writer, own
         self.seats, self.limits = job.settings.seats, job.settings.limits
 
@@ -38,7 +46,7 @@ class Agents:
         spec = self.seats[seat]
         sees = (self.record.folder.resolve(),) if seat == ORCHESTRATOR else ()
         return Message(step, seat, spec['model'], spec['effort'], session, text, minutes=self.limits['agent_minutes'],
-                       sees=sees, **{'cwd': str(self.reading), **more})
+                       harness=spec['harness'], sees=sees, **{'cwd': str(self.reading), **more})
 
     def _harness(self, seat):
         return HARNESSES[self.seats[seat]['harness']]
@@ -58,44 +66,51 @@ class Agents:
     def _begins(self, step, seat):
         return self.telemetry.begin(self.record.state['run'], step, seat, self.seats[seat])
 
-    def call(self, step, seat, session_name, text, write=False):
-        """One message to an agent. While it works, live/ holds what it does."""
+    def call(self, step, seat, session_name, text, enough, write=False):
+        """One message to an agent, in a pane where the owner can talk to it. Without one, live/ holds what it does. enough says
+        whether a text is what the task asks for."""
         session, began = self.session(session_name), time.time()
         self.record.log(f'{step}: {seat} starts', model=self.seats[seat]['model'])
         part = self._begins(step, seat)
-        live = self.own.raw / 'live' / f'{step}-{seat}.txt'
-        live.parent.mkdir(parents=True, exist_ok=True)
-        with live.open('w') as file:
-            def show(line):
-                file.write(f'{line}\n')
-                file.flush()
-            message = self._message(step, seat, session, text, env=part.env, show=show,
-                                    **({'cwd': self.job.repo, 'write': True} if write else {}))
-            show(f'{step}: {seat}, {message.model}\n')
-            pane = self.panes.show(f'{step}: {seat}', live)
-            try:
-                said = self._harness(seat)(message, self.writer if write else self.own)
-            except Trouble as why:
-                self.telemetry.end(self.record.state['run'], part, text, Said(1, '', str(why)))
-                raise
-            finally:
-                self.panes.close(pane)
+        message = self._message(step, seat, session, text, env=part.env, **({'cwd': self.job.repo, 'write': True} if write else {}))
+        place = self.writer if write else self.own
+        try:
+            said = self.live.turn(f'{step}: {seat}', message, place, enough, lambda given: self._alone(given, place))
+        except Trouble as why:
+            self.telemetry.end(self.record.state['run'], part, text, Said(1, '', str(why)))
+            raise
         self.telemetry.end(self.record.state['run'], part, text, said)
         self._count(seat, said.used)
+        self.own.raw.mkdir(parents=True, exist_ok=True)
         (self.own.raw / f'{step}-{seat}.txt').write_text(
             f'{text}\n\n===== ANSWER, exit {said.code} =====\n{said.text}\n[stderr]\n{said.err}')
         self.record.log(f'{step}: {seat} ends', seconds=round(time.time() - began), exit=said.code,
                         tokens_written=said.used.get('out'))
         return said
 
+    def _alone(self, message, place):
+        """Without a pane it writes what it does into a file."""
+        live = self.own.raw / 'live' / f'{message.step}-{message.seat}.txt'
+        live.parent.mkdir(parents=True, exist_ok=True)
+        with live.open('w') as file:
+            def show(line):
+                file.write(f'{line}\n')
+                file.flush()
+            show(f'{message.step}: {message.seat}, {message.model}\n')
+            return self._harness(message.seat)(replace(message, show=show), place)
+
     def ask(self, step, seat, session_name, text, wrong=lambda answer: None):
         """An answer as JSON from an agent that only reads. wrong says what is not right with it."""
         return self.record.once(step, lambda: self._usable(step, seat, session_name, text, wrong))
 
     def _usable(self, step, seat, session_name, text, wrong):
+        def complete(said):
+            """An agent that talks with the owner may write an object too, which is not its answer."""
+            answer = parsed(said)
+            return answer is not None and (said.strip().startswith('{') or not self._fault(answer, wrong))
         message, silent, bad = text, 0, 0
         while True:
-            said = self.call(step + '-again' * bool(silent + bad), seat, session_name, message)
+            said = self.call(step + '-again' * bool(silent + bad), seat, session_name, message, complete)
             answer = parsed(said.text)
             if answer is None and (said.code or not said.text.strip()):
                 silent += 1
@@ -125,10 +140,9 @@ class Agents:
             again = self.record.state.get('writing') == step
             self.record.state['writing'] = step
             self.record.save()
-            said = self.call(step, seat, session_name, INTERRUPTED + text if again else text, write=True)
+            said = self.call(step, seat, session_name, INTERRUPTED + text if again else text, ended, write=True)
             if not said.text.strip():  # The service refused or broke off: nothing the agent can be asked about.
                 raise Trouble(f'{seat} ended without an answer: {said.err[-400:]}')
             self.record.state['writing'] = None
-            last = [line.strip() for line in said.text.splitlines() if line.strip()][-1]
-            return {'said': said.text[-9000:], 'ready': bool(re.fullmatch(r'\W*READY\W*', last)), 'exit': said.code}
+            return {'said': said.text[-9000:], 'ready': ended(said.text) == 'READY', 'exit': said.code}
         return self.record.once(step, go)

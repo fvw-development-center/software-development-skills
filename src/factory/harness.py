@@ -1,12 +1,15 @@
 """How a message reaches an agent on each harness, what it does with it, and what its answer cost.
 
-An agent is a process that ends when it is done, so nothing has to watch a screen or ask in between. What it prints says
-what it is doing, for whoever wants to watch."""
+Without a pane an agent is a process that ends when it is done, and what it prints says what it is doing. In a pane it is the
+harness as a person uses it, and it reports its turns itself (ADR-061). Nothing has to watch a screen."""
+from contextlib import suppress
 from dataclasses import dataclass, field
+from datetime import datetime
 import json
 from pathlib import Path
 import re
 import shlex
+import time
 
 from .record import Trouble
 
@@ -26,6 +29,7 @@ class Message:
     copy: bool = False          # answer from a copy of the conversation, which stays as it is
     env: dict = field(default_factory=dict)
     show: callable = lambda line: None  # gets plain lines of what the agent does
+    harness: str = ''
 
 
 @dataclass
@@ -116,46 +120,141 @@ def said(done, heard):
     return Said(done.code or int(bool(heard.fault)), heard.text, f'{done.err}\n{heard.fault or ""}'.strip(), heard.used)
 
 
-def claude(message, place):
-    """Claude Code. It only reads here, with none of the user's own settings or tools."""
+def claude_options(message, *sees):
     if message.write:
         raise Trouble('an agent on Claude Code only reads here; give the seats that write the harness omp')
-    known = any(Path.home().glob(f'.claude/projects/*/{message.session}.jsonl'))
+    tools = ['Read', 'Grep', 'Glob']
+    options = ['--model', message.model, '--effort', message.effort, '--restricted', '--tools', ','.join(tools), '--allowedTools', *tools]
+    for folder in (*message.sees, *sees):
+        options += ['--add-dir', str(folder)]
+    return options
+
+
+def claude(message, place):
+    """Claude Code. It only reads here, with none of the user's own settings or tools."""
+    known = LiveClaude.known(message, place)
     if message.copy:
         session = ['--resume', message.session, '--fork-session'] if known else []
     else:
         session = ['--resume' if known else '--session-id', message.session]
-    tools = ['Read', 'Grep', 'Glob']
-    command = ['claude', '-p', '--model', message.model, '--effort', message.effort, '--restricted',
-               '--tools', ','.join(tools), '--allowedTools', *tools]
-    for folder in message.sees:
-        command += ['--add-dir', str(folder)]
     heard = HeardClaude(message.show)
-    done = place.follow(shlex.join([*command, '--verbose', '--output-format', 'stream-json', *session]), message.cwd, heard,
-                        given=message.text, minutes=message.minutes, env={**message.env, **claude_login()})
+    command = ['claude', '-p', *claude_options(message), '--verbose', '--output-format', 'stream-json', *session]
+    done = place.follow(shlex.join(command), message.cwd, heard, given=message.text, minutes=message.minutes, env={**message.env, **claude_login()})
     if done.code in (124, 137):
         raise Trouble(f'{message.model} did not end after {message.minutes} minutes')
     return said(done, heard)
 
 
-OMP_WRITES = '--auto-approve --wait-async --no-tools --tools read,edit,write,bash,grep,glob,eval,wait,todo'
-OMP_READS = '--no-tools --tools read,grep,glob'
+OMP_WRITES, OMP_READS = '--tools read,edit,write,bash,grep,glob,eval,wait,todo', '--tools read,grep,glob'
+# Linux takes no single argument above 128 KiB, so a longer text stays a file.
+TASK = 'if [ "$(stat -c %s "$file")" -lt 120000 ]; then task=$(cat "$file"); else task={}; fi'
+
+
+def omp_options(message, place):
+    if message.copy or message.sees:
+        raise Trouble('the orchestrator needs the harness claude')
+    if place.run(f'pgrep -f "[o]mp .*{message.session}"', '/').code == 0:
+        raise Trouble(f'{message.model} still works from an earlier start; let it end first')
+    return (f'{"--resume" if LiveOmp.known(message, place) else "--session-id"}={message.session} --model {shlex.quote(message.model)} '
+            f'--thinking {shlex.quote(message.effort)} {OMP_WRITES if message.write else OMP_READS}')
 
 
 def omp(message, place):
-    if message.copy or message.sees:
-        raise Trouble('the orchestrator needs the harness claude')
-    if place.run(f'pgrep -f "[o]mp -p .*{message.session}"', '/').code == 0:
-        raise Trouble(f'{message.model} still works from an earlier start; let it end first')
-    known = place.run(f'compgen -G "$HOME/.omp/agent/sessions/*/*{message.session}*.jsonl"', '/').code == 0
-    session, heard = f'--resume={message.session}' if known else f'--session-id={message.session}', HeardOmp(message.show)
-    # Linux takes no single argument above 128 KiB, so a longer text goes as a file.
-    done = place.follow('file=$(mktemp --suffix=.md) && trap \'rm -f "$file"\' EXIT && cat > "$file" && '
-                        'if [ "$(stat -c %s "$file")" -lt 120000 ]; then task=$(cat "$file"); else task="@$file"; fi && '
-                        f'omp -p --mode json {session} --model {shlex.quote(message.model)} --thinking {shlex.quote(message.effort)} '
-                        f'--max-time {message.minutes * 60}s {OMP_WRITES if message.write else OMP_READS} "$task"',
+    options, heard, task = omp_options(message, place), HeardOmp(message.show), TASK.format('"@$file"')
+    done = place.follow(f'file=$(mktemp --suffix=.md) && trap \'rm -f "$file"\' EXIT && cat > "$file" && {task} && '
+                        f'omp -p --mode json --no-tools {"--auto-approve --wait-async " if message.write else ""}'
+                        f'--max-time {message.minutes * 60}s {options} "$task"',
                         message.cwd, heard, given=message.text, minutes=message.minutes + 3, env=message.env)
     return said(done, heard)
 
 
+def start(folder, by_name, command):
+    """The command with the message that is in the folder; by_name tells the agent to read it there itself."""
+    return f'file={shlex.quote(f"{folder}/message.md")}; {TASK.format(by_name)}; {command} "$task"'
+
+
+class LiveClaude:
+    """Claude Code in a pane. Its hooks report."""
+
+    @staticmethod
+    def known(message, _):
+        return any(Path.home().glob(f'.claude/projects/*/{message.session}.jsonl'))
+
+    @staticmethod
+    def login():
+        """Only the place of the token is in the file that the pane runs."""
+        return '\n'.join(f"export {name}=$(awk 'NF {{ print $1; exit }}' ~/.config/software-factory/claude.token)" for name in claude_login())
+
+    @classmethod
+    def command(cls, message, folder, place):
+        hook = [{'hooks': [{'type': 'command', 'command': f'{{ cat; echo; }} >> {shlex.quote(f"{folder}/signals")}'}]}]
+        settings = json.dumps({'hooks': {name: hook for name in ('UserPromptSubmit', 'Stop', 'StopFailure', 'Interrupt')}})
+        options = [*claude_options(message, folder), '--strict-mcp-config', '--permission-mode', 'dontAsk', '--settings', settings,
+                   '--resume' if cls.known(message, place) else '--session-id', message.session]
+        return start(folder, '"Read all of $file and do what it says."', f'export DISABLE_AUTOUPDATER=1 CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false; exec claude {shlex.join(options)}')
+
+    @classmethod
+    def event(cls, line, room):
+        kind, text = line.get('hook_event_name'), line.get('last_assistant_message') or ''
+        if kind == 'UserPromptSubmit':
+            if 'asked' in room.counted:
+                return {'kind': 'told', 'text': line.get('prompt') or ''}
+            room.counted.add('asked')  # The message of the program.
+            return None
+        used = {}
+        with suppress(OSError, LookupError, TypeError, AttributeError):  # A count that fails must not cost the answer.
+            used = cls.used(line, text, room)
+        return {'kind': 'ended', 'text': text, 'stopped': kind == 'Interrupt', 'used': used,
+                'fault': f'{line.get("error")}: {text}' if kind == 'StopFailure' else ''}
+
+    @staticmethod
+    def used(line, text, room):
+        """What the turn cost, from the conversation that Claude Code keeps, where its last words can come a little later. It
+        repeats what a message used for each part of it."""
+        found = {}
+        for _ in range(10):
+            kept = Path(line.get('transcript_path') or '/none')
+            for one in kept.read_text(errors='replace').splitlines() if kept.is_file() else ():
+                with suppress(ValueError, KeyError, TypeError):
+                    entry = json.loads(one)
+                    if entry['type'] == 'assistant' and datetime.fromisoformat(entry['timestamp']).timestamp() >= room.began:
+                        found.setdefault(entry['message']['id'], []).append(entry['message'])
+            if not text or any(text.strip()[-60:] in str(part.get('text')) for ones in found.values() for one in ones for part in one['content']):
+                break
+            time.sleep(0.2)
+        new = [ones[-1]['usage'] for name, ones in found.items() if name not in room.counted]
+        room.counted.update(found)
+        return {'calls': len(new), 'out': sum(use.get('output_tokens') or 0 for use in new),
+                'new': sum((use.get('input_tokens') or 0) + (use.get('cache_creation_input_tokens') or 0) for use in new),
+                'reread': sum(use.get('cache_read_input_tokens') or 0 for use in new)}
+
+
+class LiveOmp:
+    """OMP in a pane. An extension of the factory reports."""
+
+    @staticmethod
+    def known(message, place):
+        return place.run(f'compgen -G "$HOME/.omp/agent/sessions/*/*{message.session}*.jsonl"', '/').code == 0
+
+    @staticmethod
+    def login():
+        return ''
+
+    @staticmethod
+    def command(message, folder, place):
+        signals = Path(__file__).with_name('signals.ts')
+        # Without a name that some server has, OMP would start those that the project names, for a reader as the factory's own user.
+        return start(folder, '"@$file"', f'exec omp --auto-approve --no-lsp --only-mcp=none {omp_options(message, place)} '
+                                         f'--trusted-extension {shlex.quote(str(signals))}')
+
+    @staticmethod
+    def event(line, _):
+        """Another user writes it, so nothing in it is taken for granted."""
+        if line['kind'] == 'told':
+            return {'kind': 'told', 'text': str(line['text'])}
+        return {'kind': 'ended', 'text': str(line['text']), 'fault': str(line['fault']), 'stopped': bool(line['stopped']),
+                'used': {name: int(count) for name, count in line['used'].items()}} if line['kind'] == 'ended' else None
+
+
 HARNESSES = {'claude': claude, 'omp': omp}
+LIVE = {'claude': LiveClaude, 'omp': LiveOmp}

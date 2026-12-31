@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted
+Accepted, but decision 1 is replaced and decision 4 is extended by [ADR-061](ADR-061-the-owner-can-talk-to-every-agent-in-its-own-tab.md)
 
 It replaces the part of [ADR-042](ADR-042-each-factory-runs-in-its-own-container-and-all-share-one-langfuse.md) about closing the panes of an earlier start, and for the new factory [ADR-031](ADR-031-claude-code-lanes-trace-through-claude-code-s-spans-and-their-lane-host.md).
 

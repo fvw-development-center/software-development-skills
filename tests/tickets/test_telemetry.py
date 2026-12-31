@@ -70,6 +70,18 @@ class TelemetryTest(Play):
         for headers, _ in self.got:
             self.assertEqual((headers['Authorization'], headers['Content-Encoding']), ('Basic a2V5cw==', 'gzip'))
 
+    def test_what_claude_code_reports_goes_below_its_part_whatever_trace_it_begins(self):
+        telemetry, trace = self.ticket().telemetry, 'ab' * 16
+        part = telemetry.begin(trace, 'review.1', 'red', {'harness': 'claude', 'model': 'm'})
+        self.assertEqual(part.env['OTEL_EXPORTER_OTLP_TRACES_PROTOCOL'], 'http/json')
+        spans = [{'name': 'turn', 'traceId': 'cd' * 16, 'spanId': '1' * 16}, {'name': 'call', 'traceId': 'cd' * 16, 'spanId': '2' * 16, 'parentSpanId': '1' * 16}]
+        for body in (json.dumps({'resourceSpans': [{'scopeSpans': [{'spans': spans}]}]}), '{"resourceSpans": 5}'):
+            urlopen(Request(part.env['OTEL_EXPORTER_OTLP_TRACES_ENDPOINT'], body.encode(), {'Content-Type': 'application/json'})).close()
+        telemetry.close()
+        sent = json.loads(self.got[0][1])['resourceSpans'][0]['scopeSpans'][0]['spans']
+        self.assertEqual([(span['traceId'], span['parentSpanId']) for span in sent], [(trace, part.id), (trace, '1' * 16)])
+        self.assertEqual(self.got[1][1], b'{"resourceSpans": 5}')  # What the program cannot read arrives as it is.
+
     def test_what_does_not_arrive_is_counted_and_the_ticket_goes_on(self):
         self.answers = [200, 401]
         ticket = self.play()

@@ -43,6 +43,14 @@ def below(*processes):
     return found
 
 
+def lives(process):
+    """When this process started, if it has not ended."""
+    with suppress(OSError):
+        about = Path(f'/proc/{process}/stat').read_text().rpartition(')')[2].split()
+        return about[19] if about[0] != 'Z' else None
+    return None
+
+
 class Place:
     """The project's own code runs only as the writer, who opens neither the records of a run nor the logins."""
 
@@ -96,14 +104,28 @@ class Place:
             err.seek(0)
             return Done(code, '', err.read())
 
+    def start(self, command, cwd, folder, env, login=''):
+        """What a pane runs for an agent that somebody can talk to. Its number is in the folder before it begins."""
+        inner = f'echo $$ > {shlex.quote(f"{folder}/pid")} || exit 97; cd {shlex.quote(str(cwd))} || exit 97; {command}'
+        user = ['sudo', '-n', '-H', '-u', self.user, '--'] if self.user else []
+        return f'{login}\nexec {shlex.join([*user, "env", *(f"{name}={value}" for name, value in env.items()), "bash", "-lc", inner])}\n'
+
+    def end(self, process):
+        """End an agent that a pane runs, and what it started. The writer itself wrote that number, so only as the writer."""
+        self._end(lambda known: below(process, *known) | {one: at for one, (_, at) in working().items() if one == process},
+                  not self.user)
+
     def end_all(self):
         """End the agents and commands that this program started."""
+        self._end(lambda known: below(os.getpid(), *known))
+
+    def _end(self, more, ours=True):
         known = {}  # One whose parent has ended is not below this program any more.
         for how, patience in (('TERM', 5), ('KILL', 1)):
-            known.update(below(os.getpid(), *known))
+            known.update(more(known))
             until = time.monotonic() + patience
             asked = ['sh', '-c', f'kill -s {how} "$@" 2> /dev/null', 'sh', *map(str, known)]
-            for command in (asked, ['sudo', '-n', '-u', self.user, '--', *asked]) if self.user else (asked,):
+            for command in [asked] * ours + ([['sudo', '-n', '-u', self.user, '--', *asked]] if self.user else []):
                 subprocess.run(command, capture_output=True)
             while known and time.monotonic() < until:
                 time.sleep(0.05)
