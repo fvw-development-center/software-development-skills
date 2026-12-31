@@ -11,7 +11,7 @@ import unittest
 
 from factory import desk, runs
 from factory.__main__ import main
-from factory.harness import LIVE
+from factory.harness import LIVE, Said
 from factory.place import Place, below, working
 from factory.record import GOING, Trouble, Waiting
 from factory.settings import SEATS, Home
@@ -64,6 +64,16 @@ class RunsTest(Play):
                                                (ticket.record.folder / 'progress.txt').read_text().splitlines() if line.endswith(' starts')))
         progress = (ticket.record.folder / 'progress.txt').read_text()
         self.assertIn('WAITING FOR THE OWNER\n                  question Up or down?', progress)
+
+    def test_an_object_in_a_talk_with_the_owner_is_not_the_answer_to_the_task(self):
+        agents, taken = self.ticket().agents, []
+
+        def turn(name, message, place, enough, alone):
+            taken.extend(enough(text) for text in ('It reads {"port": 80} there.', 'Here it is: {"a": 1}', '{"port": 80}', 'No.'))
+            return Said(0, '{"a": 1}', '', {})
+        with mock.patch.object(agents.live, 'turn', turn):
+            agents.ask('review', 'red', 'red', 'Read it.', lambda answer: None if 'a' in answer else 'a is missing')
+        self.assertEqual(taken, [False, True, True, False])  # The third is asked for again at once.
 
     def test_a_herdr_that_does_not_answer_changes_nothing(self):
         (self.root / 'bin/herdr').write_text('#!/bin/sh\nexit 1\n')

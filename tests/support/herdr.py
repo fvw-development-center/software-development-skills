@@ -25,7 +25,7 @@ def tab(space, name):
 if args[:2] == ['workspace', 'create']:
     space = f"w{{state['made']}}"
     state['spaces'][space] = value('--label')
-    result = dict(workspace=dict(workspace_id=space), **tab(space, 'progress'))
+    result = dict(workspace=dict(workspace_id=space), **tab(space, '1'))
 elif args[:2] == ['workspace', 'list']:
     result = dict(workspaces=[dict(workspace_id=one, label=label) for one, label in state['spaces'].items()])
 elif args[:2] == ['workspace', 'rename']:

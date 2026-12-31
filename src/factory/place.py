@@ -106,7 +106,7 @@ class Place:
 
     def start(self, command, cwd, folder, env, login=''):
         """What a pane runs for an agent that somebody can talk to. Its number is in the folder before it begins."""
-        inner = f'echo $$ > {shlex.quote(f"{folder}/pid")}; cd {shlex.quote(str(cwd))} || exit 97; {command}'
+        inner = f'echo $$ > {shlex.quote(f"{folder}/pid")} || exit 97; cd {shlex.quote(str(cwd))} || exit 97; {command}'
         user = ['sudo', '-n', '-H', '-u', self.user, '--'] if self.user else []
         return f'{login}\nexec {shlex.join([*user, "env", *(f"{name}={value}" for name, value in env.items()), "bash", "-lc", inner])}\n'
 

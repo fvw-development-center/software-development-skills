@@ -15,6 +15,7 @@ from factory.harness import Message, Said, parsed
 from factory.live import CUT, GO_ON, Live
 from factory.panes import Panes
 from factory.place import Place
+from factory.record import Trouble
 from support.herdr import Herdr
 
 # Each says what its message asks it to say after SAY, or what somebody types. TYPED in the message lets it wait for that first.
@@ -72,9 +73,16 @@ def tell(**line):
 def end(text):
     tell(kind='ended', text=text, fault='', stopped=False, used={'calls': 1, 'out': 2, 'new': 3, 'reread': 4})
 tell(kind='begun')
-end(given.split('SAY ')[-1])
+tell(kind='ended')
+with open(os.environ['FACTORY_ROOM'] + '/signals', 'a') as file:
+    file.write('not a report\\n5\\n')
+if 'TYPED' not in given:
+    end(given.split('SAY ')[-1])
 while True:
     text = typed()
+    if text.startswith('esc '):
+        tell(kind='ended', text=text[4:], fault='', stopped=True, used={})
+        continue
     tell(kind='told', text=text)
     end(text)
 '''
@@ -184,6 +192,50 @@ class LiveTest(unittest.TestCase):
                                              'Written in the pane of "review: red", to that agent: Look at the edges too. SAY {"b": 1}'])
         self.assertEqual(len(self.calls()), 1)
 
+    def test_what_is_typed_right_after_the_result_does_not_undo_it(self):
+        reported, reports = [], live.Room.next
+
+        def both(room):
+            if not reported:  # It looks only once both are there.
+                self.types('why?')
+                self.record_of(room, 4)
+                reported.append(room)
+            return reports(room)
+        with mock.patch.object(live.Room, 'next', both):
+            self.assertEqual(self.turn('SAY {"c": 1}').text, '{"c": 1}')
+        self.record.until(self, lambda: self.record.heard)
+        self.assertEqual(len(self.calls()), 1)
+
+    @staticmethod
+    def record_of(room, count, name='signals'):
+        """Waits until so many reports are there."""
+        subprocess.run(['timeout', '20', 'bash', '-c', f'until [ "$(grep -c . "$1")" -ge {count} ]; do :; done', '-', room.folder / name], check=True)
+
+    def test_what_an_agent_had_said_when_it_was_interrupted_is_not_its_answer(self):
+        answer = self.beside('TYPED', harness='omp')
+        self.types('esc {"half": 1}')
+        self.record_of(self.live.rooms[0], 5)  # Two that come at once would be read as one.
+        self.types('{"whole": 1}')
+        self.assertEqual(answer().text, '{"whole": 1}')
+
+    def test_a_stop_ends_an_agent_that_only_starts(self):
+        opens = self.panes.open
+        for late in (False, True):
+            def stopped(name, command):
+                if late:  # Herdr was still busy with the tab.
+                    self.live.close()
+                tab = opens(name, command)
+                if not late:
+                    self.record_of(self.live.rooms[0], 1, 'pid')
+                    self.live.close()
+                return tab
+            self.live = Live(self.record, self.panes)
+            with self.subTest(late=late), mock.patch.object(self.panes, 'open', stopped), self.assertRaisesRegex(Trouble, 'does not go on'):
+                self.turn('SAY {}', session=str(uuid.uuid4()))
+            self.assertEqual(self.herdr.names(), ['progress'])
+            self.assertEqual([*(self.root / 'raw/agents').iterdir()], [])
+        self.assertTrue(all(self.herdr.ends(process) for _, _, _, process, *_ in (self.calls() if (self.home / 'calls').exists() else ())))
+
     def goes_on_after(self, typed, calls):
         with mock.patch.object(live, 'QUIET', 0.1):
             answer = self.beside('TYPED', enough=lambda text: text == GO_ON)
@@ -204,6 +256,13 @@ class LiveTest(unittest.TestCase):
         with mock.patch.object(live, 'CUT', 'GONE again'):
             self.assertEqual(self.turn('GONE', session=str(uuid.uuid4())).code, 1)
         self.assertEqual([given for _, _, given, *_ in self.calls()], ['GONE', CUT, 'GONE', 'GONE again', 'GONE again'])
+
+    def test_only_the_last_ones_stay_open(self):
+        with mock.patch.object(live, 'KEEPS', 2):
+            for number in range(3):
+                self.turn(f'SAY {{"n": {number}}}', session=str(uuid.uuid4()))
+        self.assertEqual(self.herdr.names(), ['progress', *['review: red (done)'] * 2])
+        self.assertEqual([self.herdr.ends(process) for _, _, _, process, *_ in self.calls()], [True, False, False])
 
     def test_a_fault_of_the_service_is_no_answer(self):
         said = self.turn('BUSY')
@@ -235,6 +294,7 @@ class LiveTest(unittest.TestCase):
         self.assertEqual((given, seen), ('SAY READY', 'yes'))
         self.assertIn(f'--session-id={self.session}', args)
         self.assertEqual(args[-2], '--trusted-extension')
+        self.assertIn('--only-mcp=none', args)  # Else OMP starts the servers that the project names.
         self.assertTrue(Path(args[-1]).is_file())
         self.assertIn('-n -H -u builder --', (self.home / 'sudo').read_text())
         self.assertEqual([pane['state'] for pane in self.herdr.state()['panes'].values()], ['', 'idle'])

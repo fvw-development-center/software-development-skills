@@ -24,10 +24,13 @@ def follow(pane, path):
     herdr('pane', 'run', pane, f'clear; exec tail -n +1 -F {shlex.quote(str(path))} 2> /dev/null')
 
 
-def workspace(label, folder):
-    """A new workspace: its id and its first pane, or None twice."""
+def workspace(label, folder, first):
+    """A new workspace, with a name for its first tab: its id and that tab's pane, or None twice."""
     made = herdr('workspace', 'create', '--label', label, '--cwd', str(folder), '--no-focus')
-    return (made['workspace']['workspace_id'], made['root_pane']['pane_id']) if made else (None, None)
+    if not made:
+        return None, None
+    herdr('tab', 'rename', made['tab']['tab_id'], first)
+    return made['workspace']['workspace_id'], made['root_pane']['pane_id']
 
 
 def workspaces():
@@ -49,7 +52,7 @@ class Panes:
         for one, label in workspaces().items():
             if label.startswith(self._label('')):
                 herdr('workspace', 'close', one)
-        self.id, self.first = workspace(self._label('works'), progress.parent)
+        self.id, self.first = workspace(self._label('works'), progress.parent, 'progress')
         if self.first:
             follow(self.first, progress)
         else:

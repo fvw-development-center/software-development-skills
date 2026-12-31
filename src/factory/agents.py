@@ -81,6 +81,7 @@ class Agents:
             raise
         self.telemetry.end(self.record.state['run'], part, text, said)
         self._count(seat, said.used)
+        self.own.raw.mkdir(parents=True, exist_ok=True)
         (self.own.raw / f'{step}-{seat}.txt').write_text(
             f'{text}\n\n===== ANSWER, exit {said.code} =====\n{said.text}\n[stderr]\n{said.err}')
         self.record.log(f'{step}: {seat} ends', seconds=round(time.time() - began), exit=said.code,
@@ -103,9 +104,13 @@ class Agents:
         return self.record.once(step, lambda: self._usable(step, seat, session_name, text, wrong))
 
     def _usable(self, step, seat, session_name, text, wrong):
+        def complete(said):
+            """An agent that talks with the owner may write an object too, which is not its answer."""
+            answer = parsed(said)
+            return answer is not None and (said.strip().startswith('{') or not self._fault(answer, wrong))
         message, silent, bad = text, 0, 0
         while True:
-            said = self.call(step + '-again' * bool(silent + bad), seat, session_name, message, parsed)
+            said = self.call(step + '-again' * bool(silent + bad), seat, session_name, message, complete)
             answer = parsed(said.text)
             if answer is None and (said.code or not said.text.strip()):
                 silent += 1

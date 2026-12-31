@@ -240,12 +240,17 @@ class LiveOmp:
     @staticmethod
     def command(message, folder, place):
         signals = Path(__file__).with_name('signals.ts')
-        return start(folder, '"@$file"', f'exec omp --auto-approve --no-lsp {omp_options(message, place)} '
+        # Without a name that some server has, OMP would start those that the project names, for a reader as the factory's own user.
+        return start(folder, '"@$file"', f'exec omp --auto-approve --no-lsp --only-mcp=none {omp_options(message, place)} '
                                          f'--trusted-extension {shlex.quote(str(signals))}')
 
     @staticmethod
     def event(line, _):
-        return line if line['kind'] != 'begun' else None
+        """Another user writes it, so nothing in it is taken for granted."""
+        if line['kind'] == 'told':
+            return {'kind': 'told', 'text': str(line['text'])}
+        return {'kind': 'ended', 'text': str(line['text']), 'fault': str(line['fault']), 'stopped': bool(line['stopped']),
+                'used': {name: int(count) for name, count in line['used'].items()}} if line['kind'] == 'ended' else None
 
 
 HARNESSES = {'claude': claude, 'omp': omp}

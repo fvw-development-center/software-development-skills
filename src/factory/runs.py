@@ -159,7 +159,7 @@ def up(home, work):
     for project in sorted(path.parent for path in Path(work).glob('*/.git')):
         label = f'{project.name}: orchestrator'
         if label not in there:
-            _, pane = workspace(label, project)
+            _, pane = workspace(label, project, 'orchestrator')
             if not pane:
                 raise Trouble('Herdr makes no workspace for the orchestrator')
             herdr('pane', 'run', pane, 'factory desk')
