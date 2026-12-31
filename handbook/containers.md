@@ -43,7 +43,9 @@ To have your project in it, [bring it](#bring-a-project-in), also as part of `cr
 
 It may start and stop tickets and read their records by itself. **What you have to decide it asks you once, in the conversation**: to publish a result, to give a run up, to commit or push, to change anything on GitHub. Your yes covers every step that it named, and Claude Code does not ask again for each command. It works in its auto mode, where a model holds each command against what you said and refuses what you did not agree to. It asks you only if that mode is not available or has refused several times. If you use the factory without a container, Claude Code asks you each time.
 
-Each ticket that runs has a workspace of its own, such as **SHOP-T-001: works**: on the left its progress, and beside it a pane for every agent at work, which closes when the agent is done. These panes only show the work. Closing one stops nothing, and what you type there reaches nobody. To tell a ticket something, tell your orchestrator.
+Each ticket that runs has a workspace of its own, such as **SHOP-T-001: works**. Its first tab shows the progress, and every agent has a tab, such as **build.1: builder**, with Claude Code or OMP as you know them ([ADR-061](../decisions/ADR-061-the-owner-can-talk-to-every-agent-in-its-own-tab.md)).
+
+**You can talk to an agent there.** Type while it works, or press Esc to interrupt it. It answers you and then goes on with its task. If it only answered, the ticket waits for you, and after five minutes without a word from you the agent is reminded of its task. The orchestrator of the ticket hears what you typed too. When an agent is done its tab says so and stays for ten more minutes: you can ask it something, but it changes nothing any more, because its work is being checked. To have something changed then, tell your orchestrator. If you close the tab of an agent at work it opens again; `factory stop` stops a ticket.
 
 You can do the same yourself, in any pane:
 

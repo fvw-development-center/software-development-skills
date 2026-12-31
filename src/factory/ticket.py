@@ -93,6 +93,7 @@ class Ticket:
 
     def stop(self):
         """The owner does not want it to go on now. What its agents did since the last finished step is lost."""
+        self.agents.live.close()
         self.place.end_all()
         self.record.log('STOPPED, it can go on later')
         self.end()
@@ -100,6 +101,7 @@ class Ticket:
 
     def end(self):
         """This program is done with it, for now or for good."""
+        self.agents.live.close()
         self.telemetry.close()
         if self.record.since:
             self.record.missing(self.telemetry.lost)

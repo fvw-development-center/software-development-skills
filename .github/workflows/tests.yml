@@ -63,3 +63,5 @@ jobs:
       - name: Test
         working-directory: src/extensions/factory-trace
         run: bun test
+      - name: Test what OMP tells the new factory
+        run: bun test tests/tickets

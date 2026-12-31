@@ -1,15 +1,14 @@
-"""A workspace in Herdr for each ticket, to watch it (ADR-057): one pane with its progress, and one for each agent at work.
-
-They only show files that the run writes anyway. An agent is done when its process ends, whatever its pane does, so
-everything that goes wrong here is left alone."""
+"""A workspace in Herdr for each ticket (ADR-057): a tab with its progress, and one for each agent, to watch it and to talk to
+it (ADR-061). Without Herdr a ticket goes on the same way, so everything that goes wrong here is left alone."""
+from collections import namedtuple
 from contextlib import suppress
 import json
 import os
 import shlex
 import subprocess
-import threading
 
 SWITCH = 'SOFTWARE_FACTORY_PANES'   # set where the factory has a Herdr of its own
+Tab = namedtuple('Tab', 'id pane')
 
 
 def herdr(*command):
@@ -39,7 +38,6 @@ class Panes:
     def __init__(self, ticket, tell):
         self.ticket, self.tell, self.on = ticket, tell, bool(os.environ.get(SWITCH))
         self.id = self.first = None
-        self.open, self.lock = [], threading.Lock()
 
     def _label(self, stands):
         return f'{self.ticket}: {stands}'
@@ -57,27 +55,29 @@ class Panes:
         else:
             self.tell('Herdr does not show this ticket')
 
-    def show(self, name, path):
-        """A pane beside the progress for an agent that starts. Several stand below each other."""
-        if not self.first:
+    def open(self, name, command):
+        """A tab of its own for an agent, which runs there and nothing else."""
+        made = herdr('tab', 'create', '--workspace', self.id, '--label', name, '--no-focus')
+        if not made:
+            self.tell(f'Herdr does not show {name}')
             return None
-        with self.lock:
-            beside, where = (self.open[-1], 'down') if self.open else (self.first, 'right')
-            made = herdr('pane', 'split', beside, '--direction', where, '--no-focus')
-            pane = made and made['pane']['pane_id']
-            if pane:
-                self.open.append(pane)
-                herdr('pane', 'rename', pane, name)
-                follow(pane, path)
-            else:
-                self.tell(f'Herdr does not show {name}')
-            return pane
+        tab = Tab(made['tab']['tab_id'], made['root_pane']['pane_id'])
+        herdr('pane', 'run', tab.pane, command)
+        return tab
 
-    def close(self, pane):
-        if pane:
-            with self.lock:
-                self.open.remove(pane)
-                herdr('pane', 'close', pane)
+    @staticmethod
+    def state(tab, harness, busy):
+        """Herdr sees by itself how Claude Code stands, but not OMP with an extension of the factory."""
+        if harness == 'omp':
+            herdr('pane', 'report-agent', tab.pane, '--source', 'software-factory', '--agent', 'omp', '--state', 'working' if busy else 'idle')
+
+    @staticmethod
+    def done(tab, name):
+        herdr('tab', 'rename', tab.id, f'{name} (done)')
+
+    @staticmethod
+    def close(tab):
+        herdr('tab', 'close', tab.id)
 
     def stands(self, how):
         if self.id:

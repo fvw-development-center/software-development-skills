@@ -125,7 +125,7 @@ def build_context():
     """What the image is built from, as a tar, and its digest. Nothing else of the checkout reaches Docker."""
     files = {'Dockerfile': SOURCE / 'sandbox/Dockerfile'}
     files |= {f'sandbox/{name}': SOURCE / 'sandbox' / name for name in ('factory-start', 'factory')}
-    files |= {str(path.relative_to(SOURCE)): path for path in sorted((SOURCE / 'factory').rglob('*')) if path.suffix in ('.py', '.md')}
+    files |= {str(path.relative_to(SOURCE)): path for path in sorted((SOURCE / 'factory').rglob('*')) if path.suffix in ('.py', '.md', '.ts')}
     data = io.BytesIO()
     with tarfile.open(fileobj=data, mode='w') as archive:
         for name, path in files.items():
